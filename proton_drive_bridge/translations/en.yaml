@@ -6,7 +6,7 @@ configuration:
     name: Log level
     description: Verbosity of the bridge log. Use debug when troubleshooting.
   permanently_delete:
-    name: Permanently delete removed backups
-    description: When enabled, backups removed by Home Assistant are deleted permanently and free up Proton Drive storage immediately. When disabled they are only moved to the Proton Drive trash.
+    name: Permanently delete removed files
+    description: When enabled, files removed through this app are deleted permanently and free up Proton Drive storage immediately. When disabled they are only moved to the Proton Drive trash.
 network:
   8099/tcp: Bridge API port (only needed when Home Assistant runs on another host)

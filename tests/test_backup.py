@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import base64
 from collections.abc import AsyncGenerator
 from io import StringIO
-import json
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientConnectionError
@@ -29,7 +27,9 @@ from .conftest import (
     API,
     BACKUP_ID,
     BACKUP_METADATA,
-    STORED_BACKUP,
+    FILES_LISTING,
+    METADATA_NAME,
+    TAR_NAME,
     bridge_error,
 )
 
@@ -105,7 +105,7 @@ async def test_agents_backup_not_found(
 ) -> None:
     """Test an unknown backup is reported as missing."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/backups", json={"backups": []})
+    mock_bridge.get(f"{API}/files", json={"entries": []})
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/details", "backup_id": BACKUP_ID})
     response = await client.receive_json()
@@ -126,9 +126,10 @@ async def test_agents_delete(
     assert response["success"]
     assert response["result"]["agent_errors"] == {}
     deletes = [call for call in mock_bridge.mock_calls if call[0] == "DELETE"]
-    assert len(deletes) == 1
-    assert deletes[0][1].path == f"/api/v1/backups/{BACKUP_ID}"
-    assert deletes[0][1].query["folder"] == "Home Assistant Backups"
+    assert len(deletes) == 2
+    assert all(call[1].path == "/api/v1/files" for call in deletes)
+    assert all(call[1].query["path"] == "Home Assistant Backups" for call in deletes)
+    assert {call[1].query["name"] for call in deletes} == {TAR_NAME, METADATA_NAME}
 
 
 async def test_agents_delete_not_found_does_not_throw(
@@ -136,7 +137,7 @@ async def test_agents_delete_not_found_does_not_throw(
 ) -> None:
     """Test deleting a backup that does not exist is not an error."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/backups", json={"backups": []})
+    mock_bridge.get(f"{API}/files", json={"entries": []})
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/delete", "backup_id": BACKUP_ID})
     response = await client.receive_json()
@@ -150,9 +151,9 @@ async def test_agents_delete_error(
 ) -> None:
     """Test a failing delete is reported with the bridge message."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/backups", json={"backups": [STORED_BACKUP]})
+    mock_bridge.get(f"{API}/files", json=FILES_LISTING)
     mock_bridge.delete(
-        f"{API}/backups/{BACKUP_ID}",
+        f"{API}/files",
         status=502,
         json=bridge_error("proton_server_error", "Proton is down"),
     )
@@ -179,7 +180,7 @@ async def test_agents_download_not_found(
 ) -> None:
     """Test downloading an unknown backup returns 404."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/backups", json={"backups": []})
+    mock_bridge.get(f"{API}/files", json={"entries": []})
     client = await hass_client()
     resp = await client.get(f"/api/backup/download/{BACKUP_ID}?agent_id={AGENT_ID}")
     assert resp.status == 404
@@ -209,16 +210,21 @@ async def test_agents_upload(
 
     assert resp.status == 201
     puts = [call for call in mock_bridge.mock_calls if call[0] == "PUT"]
-    assert len(puts) == 1
-    _method, url, _data, headers = puts[0]
-    assert url.path == "/api/v1/backups"
-    assert url.query["folder"] == "Home Assistant Backups"
-    assert headers["Content-Length"] == str(test_backup.size)
-    metadata = json.loads(base64.b64decode(headers["X-Backup-Metadata"]))
-    assert metadata["backup_id"] == BACKUP_ID
-    filename = base64.b64decode(headers["X-Backup-Filename"]).decode()
+    # One PUT for the tar archive, one for the metadata sidecar.
+    assert len(puts) == 2
+    assert all(call[1].path == "/api/v1/files" for call in puts)
+    assert all(call[1].query["path"] == "Home Assistant Backups" for call in puts)
+
+    tar_puts = [call for call in puts if call[1].query["name"].endswith(".tar")]
+    assert len(tar_puts) == 1
+    _method, tar_url, _tar_data, tar_headers = tar_puts[0]
+    assert tar_headers["Content-Length"] == str(test_backup.size)
+    assert tar_headers["Content-Type"] == "application/x-tar"
     # suggested_filename() joins the name and date with underscores.
-    assert filename.startswith("Automatic_backup_2025.2.1") and filename.endswith(".tar")
+    assert tar_url.query["name"].startswith("Automatic_backup_2025.2.1")
+
+    metadata_puts = [call for call in puts if call[1].query["name"].endswith(".metadata.json")]
+    assert len(metadata_puts) == 1
 
 
 async def test_not_signed_in_triggers_reauth(
@@ -229,7 +235,7 @@ async def test_not_signed_in_triggers_reauth(
 ) -> None:
     """Test a bridge that lost its Proton session starts re-authentication."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/backups", status=401, json=bridge_error("not_logged_in"))
+    mock_bridge.get(f"{API}/files", status=401, json=bridge_error("not_logged_in"))
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/details", "backup_id": BACKUP_ID})
     response = await client.receive_json()
@@ -249,7 +255,7 @@ async def test_cannot_connect_error(
 ) -> None:
     """Test an unreachable bridge is reported as an agent error."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/backups", exc=ClientConnectionError())
+    mock_bridge.get(f"{API}/files", exc=ClientConnectionError())
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/info"})
     response = await client.receive_json()

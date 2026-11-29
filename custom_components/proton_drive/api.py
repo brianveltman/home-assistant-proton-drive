@@ -1,30 +1,34 @@
-"""Client for the Proton Drive bridge add-on."""
+"""Client for the Proton Drive Bridge app.
+
+The bridge exposes a generic file/folder store on top of Proton Drive. This
+client is deliberately free of any backup-specific knowledge; the Home
+Assistant backup convention lives in `backup_store.py`.
+"""
 
 from __future__ import annotations
 
 import base64
 from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass
-import json
+from datetime import datetime
 import logging
 from typing import Any, Literal
 
 from aiohttp import ClientError, ClientResponse, ClientSession, ClientTimeout
 
-from homeassistant.components.backup import AgentBackup
-
 _LOGGER = logging.getLogger(__name__)
 
 API_PREFIX = "/api/v1"
-HEADER_BACKUP_METADATA = "X-Backup-Metadata"
-HEADER_BACKUP_FILENAME = "X-Backup-Filename"
+HEADER_MODIFIED_TIME = "X-Modified-Time"
 
 DEFAULT_TIMEOUT = ClientTimeout(total=60)
 # Listing may need to decrypt many small files on the bridge.
 LIST_TIMEOUT = ClientTimeout(total=15 * 60)
-# Backups can be many gigabytes; cap the total but detect stalled sockets.
+# Transfers can be many gigabytes; cap the total but detect stalled sockets.
 TRANSFER_TIMEOUT = ClientTimeout(total=12 * 3600, sock_connect=30, sock_read=15 * 60)
 DOWNLOAD_CHUNK_SIZE = 1024 * 1024
+
+type OpenStream = Callable[[], Coroutine[Any, Any, AsyncIterator[bytes]]]
 
 
 class BridgeError(Exception):
@@ -103,39 +107,52 @@ class SignInStatus:
 
 
 @dataclass(frozen=True, kw_only=True)
-class StoredBackup:
-    """A backup stored in Proton Drive."""
+class FileEntry:
+    """An entry (file or folder) returned by a folder listing."""
 
-    backup: AgentBackup
-    tar_node_uid: str
-    tar_name: str
-    tar_size: int | None
-    metadata_node_uid: str
-
-
-def _encode_header(value: str) -> str:
-    """Encode a header value as base64 so it may contain any UTF-8 text."""
-    return base64.b64encode(value.encode()).decode("ascii")
+    name: str
+    type: Literal["file", "folder"]
+    uid: str
+    size: int | None = None
+    media_type: str | None = None
+    # Present for small files when the listing was asked to inline content.
+    content: bytes | None = None
 
 
-def _parse_stored_backup(data: dict[str, Any]) -> StoredBackup | None:
-    """Return a stored backup, or None if the bridge sent unusable metadata."""
+@dataclass(frozen=True, kw_only=True)
+class StoredFile:
+    """A file stored in Proton Drive."""
+
+    name: str
+    uid: str
+    size: int | None = None
+
+
+def _parse_file_entry(data: dict[str, Any]) -> FileEntry | None:
+    """Return a file entry, or None if the bridge sent an unusable item."""
     try:
-        backup = AgentBackup.from_dict(data["backup"])
-        return StoredBackup(
-            backup=backup,
-            tar_node_uid=str(data["tar_node_uid"]),
-            tar_name=str(data["tar_name"]),
-            tar_size=data.get("tar_size"),
-            metadata_node_uid=str(data["metadata_node_uid"]),
+        entry_type = data["type"]
+        if entry_type not in ("file", "folder"):
+            return None
+        content: bytes | None = None
+        raw_content = data.get("content_base64")
+        if isinstance(raw_content, str):
+            content = base64.b64decode(raw_content)
+        return FileEntry(
+            name=str(data["name"]),
+            type=entry_type,
+            uid=str(data["uid"]),
+            size=data.get("size"),
+            media_type=data.get("media_type"),
+            content=content,
         )
     except (KeyError, TypeError, ValueError) as err:
-        _LOGGER.warning("Ignoring backup with invalid metadata from bridge: %s", err)
+        _LOGGER.warning("Ignoring file entry with invalid data from bridge: %s", err)
         return None
 
 
 class ProtonDriveBridgeClient:
-    """Talks to the Proton Drive bridge over HTTP."""
+    """Talks to the Proton Drive Bridge app over HTTP."""
 
     def __init__(self, session: ClientSession, url: str, api_token: str) -> None:
         """Initialize the client."""
@@ -172,7 +189,7 @@ class ProtonDriveBridgeClient:
             )
         except (ClientError, TimeoutError) as err:
             raise BridgeConnectionError(
-                f"Cannot reach the Proton Drive bridge: {err}", code="cannot_connect"
+                f"Cannot reach the Proton Drive Bridge: {err}", code="cannot_connect"
             ) from err
         if response.status < 400:
             return response
@@ -217,6 +234,10 @@ class ProtonDriveBridgeClient:
         if not isinstance(result, dict):
             raise BridgeError("Invalid response from bridge", code="invalid_response")
         return result
+
+    # ------------------------------------------------------------------
+    # System and session
+    # ------------------------------------------------------------------
 
     async def async_health(self) -> dict[str, Any]:
         """Return the bridge health information (no token required)."""
@@ -268,50 +289,67 @@ class ProtonDriveBridgeClient:
         """Sign out of Proton on the bridge."""
         await self._request_json("DELETE", "/session")
 
-    async def async_list_backups(self, folder: str) -> list[StoredBackup]:
-        """List the backups stored in the folder."""
-        data = await self._request_json(
-            "GET", "/backups", params={"folder": folder}, timeout=LIST_TIMEOUT
-        )
+    # ------------------------------------------------------------------
+    # Generic file store
+    # ------------------------------------------------------------------
+
+    async def async_list_files(
+        self, path: str, *, inline_max_bytes: int | None = None
+    ) -> list[FileEntry]:
+        """List the entries in a folder, optionally inlining small files."""
+        params = {"path": path}
+        if inline_max_bytes is not None:
+            params["inline_max_bytes"] = str(inline_max_bytes)
+        data = await self._request_json("GET", "/files", params=params, timeout=LIST_TIMEOUT)
         return [
-            stored
-            for item in data.get("backups", [])
-            if isinstance(item, dict) and (stored := _parse_stored_backup(item)) is not None
+            entry
+            for item in data.get("entries", [])
+            if isinstance(item, dict) and (entry := _parse_file_entry(item)) is not None
         ]
 
-    async def async_upload_backup(
+    async def async_ensure_folder(self, path: str) -> None:
+        """Create a folder (and any missing parents) if it does not exist."""
+        await self._request_json("POST", "/files/folder", params={"path": path})
+
+    async def async_upload_file(
         self,
-        folder: str,
-        backup: AgentBackup,
-        filename: str,
-        open_stream: Callable[[], Coroutine[Any, Any, AsyncIterator[bytes]]],
-    ) -> StoredBackup:
-        """Upload a backup, streaming its content to the bridge."""
-        headers = {
-            HEADER_BACKUP_METADATA: _encode_header(json.dumps(backup.as_dict())),
-            HEADER_BACKUP_FILENAME: _encode_header(filename),
-            "Content-Type": "application/x-tar",
-            "Content-Length": str(backup.size),
-        }
+        path: str,
+        name: str,
+        open_stream: OpenStream,
+        *,
+        size: int | None,
+        media_type: str | None = None,
+        modified: datetime | None = None,
+    ) -> StoredFile:
+        """Upload a file, streaming its content to the bridge."""
+        headers: dict[str, str] = {}
+        if media_type:
+            headers["Content-Type"] = media_type
+        if size is not None:
+            headers["Content-Length"] = str(size)
+        if modified is not None:
+            headers[HEADER_MODIFIED_TIME] = modified.isoformat()
         data = await self._request_json(
             "PUT",
-            "/backups",
-            params={"folder": folder},
+            "/files",
+            params={"path": path, "name": name},
             headers=headers,
             data=await open_stream(),
             timeout=TRANSFER_TIMEOUT,
         )
-        stored = _parse_stored_backup(data.get("backup", {}))
-        if stored is None:
+        file = data.get("file")
+        if not isinstance(file, dict):
             raise BridgeError("Invalid upload response from bridge", code="invalid_response")
-        return stored
+        return StoredFile(
+            name=str(file.get("name", name)), uid=str(file.get("uid", "")), size=file.get("size")
+        )
 
-    async def async_download_backup(self, folder: str, backup_id: str) -> AsyncIterator[bytes]:
-        """Download a backup as a stream of bytes."""
+    async def async_download_file(self, path: str, name: str) -> AsyncIterator[bytes]:
+        """Download a file as a stream of bytes."""
         response = await self._request(
             "GET",
-            f"/backups/{backup_id}/content",
-            params={"folder": folder},
+            "/files/content",
+            params={"path": path, "name": name},
             timeout=TRANSFER_TIMEOUT,
         )
 
@@ -328,8 +366,8 @@ class ProtonDriveBridgeClient:
 
         return _iterate()
 
-    async def async_delete_backup(self, folder: str, backup_id: str) -> None:
-        """Delete a backup."""
+    async def async_delete_file(self, path: str, name: str) -> None:
+        """Delete a file (or folder) by name."""
         await self._request_json(
-            "DELETE", f"/backups/{backup_id}", params={"folder": folder}, timeout=LIST_TIMEOUT
+            "DELETE", "/files", params={"path": path, "name": name}, timeout=LIST_TIMEOUT
         )

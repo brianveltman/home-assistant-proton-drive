@@ -25,8 +25,8 @@ from .api import (
     BridgeError,
     BridgeNotFoundError,
     BridgeNotSignedInError,
-    StoredBackup,
 )
+from .backup_store import ProtonDriveBackupStore, StoredBackup
 from .const import CONF_FOLDER, DATA_BACKUP_AGENT_LISTENERS, DEFAULT_FOLDER, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -116,6 +116,7 @@ class ProtonDriveBackupAgent(BackupAgent):
         self._entry = entry
         self._client = entry.runtime_data
         self._folder: str = entry.data.get(CONF_FOLDER, DEFAULT_FOLDER)
+        self._store = ProtonDriveBackupStore(self._client, self._folder)
         self.name = entry.title
         # The Proton account ID; stable across re-authentication.
         self.unique_id = entry.unique_id or entry.entry_id
@@ -133,8 +134,8 @@ class ProtonDriveBackupAgent(BackupAgent):
         :param backup_id: The ID of the backup that was returned in async_list_backups.
         :return: An async iterator that yields bytes.
         """
-        await self._async_find_backup(backup_id)
-        return await self._client.async_download_backup(self._folder, backup_id)
+        stored = await self._async_find_backup(backup_id)
+        return await self._store.async_download(stored)
 
     @handle_backup_errors
     async def async_upload_backup(
@@ -171,8 +172,8 @@ class ProtonDriveBackupAgent(BackupAgent):
 
             return _progress_stream()
 
-        stored = await self._client.async_upload_backup(
-            self._folder, backup, suggested_filename(backup), wrapped_open_stream
+        stored = await self._store.async_upload(
+            backup, suggested_filename(backup), wrapped_open_stream
         )
         _LOGGER.debug("Uploaded backup %s as %s", backup.backup_id, stored.tar_name)
         self._invalidate_cache()
@@ -187,8 +188,8 @@ class ProtonDriveBackupAgent(BackupAgent):
 
         :param backup_id: The ID of the backup that was returned in async_list_backups.
         """
-        await self._async_find_backup(backup_id)
-        await self._client.async_delete_backup(self._folder, backup_id)
+        stored = await self._async_find_backup(backup_id)
+        await self._store.async_delete(stored)
         _LOGGER.debug("Deleted backup %s", backup_id)
         self._invalidate_cache()
 
@@ -210,7 +211,7 @@ class ProtonDriveBackupAgent(BackupAgent):
         """Return the backups in the folder, cached for a short while."""
         if time() <= self._cache_expiration:
             return self._cache
-        backups = await self._client.async_list_backups(self._folder)
+        backups = await self._store.async_list()
         self._cache = {stored.backup.backup_id: stored for stored in backups}
         self._cache_expiration = time() + CACHE_TTL
         return self._cache

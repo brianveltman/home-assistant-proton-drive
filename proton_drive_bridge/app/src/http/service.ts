@@ -3,13 +3,13 @@ import type { Logger } from '@protontech/drive-sdk';
 import { AccountApiError } from 'proton-drive-sdk-account';
 
 import type { BridgeConfig } from '../config';
-import type { BackupStore } from '../drive/backups';
+import type { FileStore } from '../drive/files';
 import type { DriveContext } from '../proton/drive';
 import { createTokenGuard } from './access';
 import { HttpError, toErrorPayload } from './errors';
 import { errorResponse } from './respond';
 import { Router } from './router';
-import { registerBackupRoutes } from './routes/backups';
+import { registerFileRoutes } from './routes/files';
 import { registerSessionRoutes } from './routes/session';
 import { registerSystemRoutes } from './routes/system';
 
@@ -17,7 +17,7 @@ export const API_PREFIX = '/api/v1';
 
 export interface BridgeServiceDeps {
     context: DriveContext;
-    store: BackupStore;
+    store: FileStore;
     config: Pick<BridgeConfig, 'apiToken'>;
     logger: Logger;
 }
@@ -35,7 +35,7 @@ export function createBridgeService(deps: BridgeServiceDeps): BridgeService {
     const router = new Router();
     registerSystemRoutes(router, API_PREFIX, context);
     registerSessionRoutes(router, API_PREFIX, context, logger);
-    registerBackupRoutes(router, API_PREFIX, context, store);
+    registerFileRoutes(router, API_PREFIX, context, store);
 
     const isAuthorized = createTokenGuard(deps.config.apiToken);
     const publicPaths = new Set([`${API_PREFIX}/health`]);

@@ -4,9 +4,9 @@
 
 ```
 custom_components/proton_drive/   Home Assistant integration (Python backup agent)
-proton_drive_bridge/              Home Assistant add-on
-  config.yaml, build.yaml         Add-on manifest and build config
-  Dockerfile                      Add-on image (Bun on Alpine)
+proton_drive_bridge/              Home Assistant app
+  config.yaml, build.yaml         App manifest and build config
+  Dockerfile                      App image (Bun on Alpine)
   app/                            Bridge service (TypeScript, runs on Bun)
     src/                          Source
       config.ts, logger.ts        Config loading and logging

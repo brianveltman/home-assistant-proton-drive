@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Generator
+import json
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -42,14 +44,31 @@ BACKUP_METADATA: dict[str, Any] = {
     "protected": False,
     "size": 34519040,
 }
-STORED_BACKUP = {
+TAR_NAME = "Automatic backup 2025.2.1.tar"
+METADATA_NAME = "Automatic backup 2025.2.1.metadata.json"
+METADATA_FILE: dict[str, Any] = {
+    "format": "home-assistant-backup",
+    "version": 1,
+    "tar_file": TAR_NAME,
     "backup": BACKUP_METADATA,
-    "tar_node_uid": "vol~tar1",
-    "tar_name": "Automatic backup 2025.2.1 2025-02-10 17.47 22727189.tar",
-    "tar_size": 34519040,
-    "metadata_node_uid": "vol~meta1",
-    "metadata_name": "Automatic backup 2025.2.1 2025-02-10 17.47 22727189.metadata.json",
 }
+_METADATA_BYTES = json.dumps(METADATA_FILE, indent=2).encode()
+TAR_ENTRY = {
+    "name": TAR_NAME,
+    "type": "file",
+    "uid": "vol~tar1",
+    "size": 34519040,
+    "media_type": "application/x-tar",
+}
+METADATA_ENTRY = {
+    "name": METADATA_NAME,
+    "type": "file",
+    "uid": "vol~meta1",
+    "size": len(_METADATA_BYTES),
+    "media_type": "application/json",
+    "content_base64": base64.b64encode(_METADATA_BYTES).decode(),
+}
+FILES_LISTING = {"entries": [TAR_ENTRY, METADATA_ENTRY]}
 SIGN_IN_ATTEMPT = {
     "id": "attempt-1",
     "sign_in_url": "https://account.proton.me/desktop/login?app=drive#payload=abc",
@@ -101,8 +120,15 @@ def mock_bridge(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
         f"{API}/health", json={"status": "ok", "version": "0.1.0", "sdk_version": "0.24.0"}
     )
     aioclient_mock.get(f"{API}/session", json={"signed_in": True, "account": ACCOUNT})
-    aioclient_mock.get(f"{API}/backups", json={"backups": [STORED_BACKUP]})
-    aioclient_mock.get(f"{API}/backups/{BACKUP_ID}/content", content=b"backup data")
-    aioclient_mock.delete(f"{API}/backups/{BACKUP_ID}", status=204)
-    aioclient_mock.put(f"{API}/backups", status=201, json={"backup": STORED_BACKUP})
+    aioclient_mock.get(f"{API}/files", json=FILES_LISTING)
+    aioclient_mock.get(f"{API}/files/content", content=b"backup data")
+    aioclient_mock.put(
+        f"{API}/files",
+        status=201,
+        json={"file": {"name": TAR_NAME, "uid": "vol~tar1", "size": 34519040}},
+    )
+    aioclient_mock.delete(f"{API}/files", status=204)
+    aioclient_mock.post(
+        f"{API}/files/folder", status=201, json={"folder": {"path": FOLDER, "uid": "vol~folder"}}
+    )
     return aioclient_mock

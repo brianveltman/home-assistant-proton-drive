@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 
 import { BRIDGE_VERSION, ConfigError, loadConfig } from './config';
-import { BackupStore } from './drive/backups';
+import { FileStore } from './drive/files';
 import { errorMessage } from './errors';
 import { startServer } from './http/server';
 import { createBridgeService } from './http/service';
@@ -28,7 +28,7 @@ async function main(): Promise<void> {
         logger.info('No Proton session yet; sign in through the Home Assistant integration');
     }
 
-    const store = new BackupStore(context, { permanentlyDelete: config.permanentlyDelete }, telemetry.getLogger('backups'));
+    const store = new FileStore(context, { permanentlyDelete: config.permanentlyDelete }, telemetry.getLogger('files'));
     const service = createBridgeService({ context, store, config, logger: telemetry.getLogger('http') });
     const server = startServer(service, { host: config.host, port: config.port, logger });
 

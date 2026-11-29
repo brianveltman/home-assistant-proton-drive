@@ -3,7 +3,7 @@
 Two kinds of testing are covered here:
 
 1. [Automated tests](#automated-tests) — unit tests, type-checking and linting for both parts.
-2. [Testing on Home Assistant](#testing-on-home-assistant) — installing the integration and the add-on from local files (no git push, no published repository) and running a real backup to Proton Drive.
+2. [Testing on Home Assistant](#testing-on-home-assistant) — installing the integration and the app from local files (no git push, no published repository) and running a real backup to Proton Drive.
 
 ## Automated tests
 
@@ -38,7 +38,7 @@ pytest tests/
 ## Testing on Home Assistant
 
 Both parts install from local files, so you can test a build before publishing anything.
-These steps target **Home Assistant OS / Supervised** (which can run add-ons). On other
+These steps target **Home Assistant OS / Supervised** (which can run apps). On other
 installations the bridge runs as a plain container instead — see
 [Running outside Home Assistant](proton_drive_bridge/DOCS.md#running-outside-home-assistant-advanced).
 
@@ -50,19 +50,19 @@ From the repository root:
 # Integration -> /config/custom_components/proton_drive
 tar --exclude '__pycache__' -czf proton_drive-integration.tgz -C custom_components proton_drive
 
-# Add-on -> /addons/proton_drive_bridge
+# App -> /addons/proton_drive_bridge
 tar --exclude node_modules --exclude data -czf proton_drive-bridge-addon.tgz proton_drive_bridge
 ```
 
 ### 2. Copy them onto the Home Assistant host
 
-Install the **Samba share** or **Advanced SSH & Web Terminal** add-on to reach the `config`
+Install the **Samba share** or **Advanced SSH & Web Terminal** app to reach the `config`
 and `addons` shares, then extract so that you end up with:
 
 - `/config/custom_components/proton_drive/` (create `custom_components` if it does not exist)
 - `/addons/proton_drive_bridge/`
 
-With an SSH/terminal add-on:
+With an SSH/terminal app:
 
 ```bash
 tar -xzf proton_drive-integration.tgz -C /config/custom_components/
@@ -74,20 +74,20 @@ tar -xzf proton_drive-bridge-addon.tgz -C /addons/
 Restart Home Assistant (**Settings → System → ⋮ → Restart Home Assistant**) so it loads the
 new custom integration. A Core restart is enough, and it also reloads translations.
 
-### 4. Install and configure the add-on
+### 4. Install and configure the app
 
-1. **Settings → Add-ons → Add-on store → ⋮ → Reload**. A **Local add-ons** section now lists **Proton Drive Bridge**.
+1. **Settings → Apps → App store → ⋮ → Reload**. A **Local apps** section now lists **Proton Drive Bridge**.
 2. Open it and **Install**. Supervisor builds the image on the device; the first build downloads dependencies and takes a few minutes.
 3. In **Configuration**, set `api_token` to a long random string (`openssl rand -hex 24`), set `log_level: debug` for the first run, and save.
-4. **Start** the add-on and open the **Log** tab. It should report the SDK version and `No Proton session yet`.
+4. **Start** the app and open the **Log** tab. It should report the SDK version and `No Proton session yet`.
 
 ### 5. Connect the integration
 
-Home Assistant usually discovers the add-on and offers a **Proton Drive Backup** entry under
+Home Assistant usually discovers the app and offers a **Proton Drive Backup** entry under
 **Settings → Devices & services → Configure**. If it does not appear, add it manually with
 **Add integration → Proton Drive Backup** and enter:
 
-- **URL:** `http://local-proton-drive-bridge:8099` (the add-on's internal hostname; no port mapping needed)
+- **URL:** `http://local-proton-drive-bridge:8099` (the app's internal hostname; no port mapping needed)
 - **API token:** the same secret
 
 Then open the **Sign in at Proton** link shown in the dialog, complete the login on Proton's
@@ -97,14 +97,14 @@ backups (default `Home Assistant Backups`). The dialog continues on its own once
 ### 6. Run a backup
 
 **Settings → System → Backups** → create a backup with the **Proton Drive** location selected,
-and watch the add-on log. In the Proton Drive web app, the chosen folder should then contain
+and watch the app log. In the Proton Drive web app, the chosen folder should then contain
 `<name>.tar` and `<name>.metadata.json`. Exercise download/restore and delete from the same
 screen to cover the rest of the agent.
 
 ### Re-deploying a change
 
 - **Integration change:** replace `/config/custom_components/proton_drive/` and **restart Home Assistant**. Translations are only reloaded on restart.
-- **Add-on (bridge) change:** replace `/addons/proton_drive_bridge/`, then use the add-on's **⋮ → Rebuild** (not Restart) so Supervisor rebuilds the image from the new source. The Proton session in the add-on's `/data` is preserved, so you do not need to sign in again.
+- **App (bridge) change:** replace `/addons/proton_drive_bridge/`, then use the app's **⋮ → Rebuild** (not Restart) so Supervisor rebuilds the image from the new source. The Proton session in the app's `/data` is preserved, so you do not need to sign in again.
 
 ### Optional: smoke-test the bridge without Home Assistant
 

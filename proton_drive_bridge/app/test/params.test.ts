@@ -2,32 +2,28 @@ import { describe, expect, test } from 'bun:test';
 
 import {
     attachmentDisposition,
-    base64Header,
-    folderParam,
-    jsonObjectHeader,
+    nameParam,
     optionalContentLength,
+    optionalIntParam,
+    pathParam,
 } from '../src/http/params';
 
-const b64 = (value: string) => Buffer.from(value, 'utf8').toString('base64');
-
 describe('request parameters', () => {
-    test('folderParam requires a non-empty folder', () => {
-        expect(folderParam(new URL('http://x/?folder=Home%20Assistant%20Backups'))).toBe('Home Assistant Backups');
-        expect(() => folderParam(new URL('http://x/?folder=%20'))).toThrow('folder');
+    test('pathParam requires a non-empty path', () => {
+        expect(pathParam(new URL('http://x/?path=Home%20Assistant%20Backups'))).toBe('Home Assistant Backups');
+        expect(() => pathParam(new URL('http://x/?path=%20'))).toThrow('path');
+        expect(() => pathParam(new URL('http://x/'))).toThrow('path');
     });
 
-    test('base64Header decodes UTF-8', () => {
-        const request = new Request('http://x/', { headers: { 'x-name': b64('Sauvegarde été.tar') } });
-        expect(base64Header(request, 'x-name')).toBe('Sauvegarde été.tar');
-        expect(base64Header(request, 'x-missing')).toBeUndefined();
+    test('nameParam requires a non-empty name', () => {
+        expect(nameParam(new URL('http://x/?name=Core%20backup.tar'))).toBe('Core backup.tar');
+        expect(() => nameParam(new URL('http://x/'))).toThrow('name');
     });
 
-    test('jsonObjectHeader parses objects and rejects other values', () => {
-        const ok = new Request('http://x/', { headers: { 'x-meta': b64('{"backup_id":"a"}') } });
-        expect(jsonObjectHeader(ok, 'x-meta')).toEqual({ backup_id: 'a' });
-        const list = new Request('http://x/', { headers: { 'x-meta': b64('[1]') } });
-        expect(() => jsonObjectHeader(list, 'x-meta')).toThrow('JSON object');
-        expect(() => jsonObjectHeader(new Request('http://x/'), 'x-meta')).toThrow('required');
+    test('optionalIntParam parses non-negative integers and tolerates absence', () => {
+        expect(optionalIntParam(new URL('http://x/?inline_max_bytes=1048576'), 'inline_max_bytes')).toBe(1048576);
+        expect(optionalIntParam(new URL('http://x/'), 'inline_max_bytes')).toBeUndefined();
+        expect(() => optionalIntParam(new URL('http://x/?n=-1'), 'n')).toThrow('non-negative');
     });
 
     test('optionalContentLength reads the header and tolerates its absence', () => {

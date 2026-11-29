@@ -3,19 +3,19 @@
     "step": {
       "user": {
         "title": "Connect to the Proton Drive Bridge",
-        "description": "Enter the address of the Proton Drive Bridge add-on and the API token you configured in its options. The hostname is shown on the add-on page, for example `http://a1b2c3d4-proton-drive-bridge:8099`.\n\nThis is a third-party application not officially supported by Proton.",
+        "description": "Enter the address of the Proton Drive Bridge app and the API token you configured in its options. The hostname is shown on the app page, for example `http://a1b2c3d4-proton-drive-bridge:8099`.\n\nThis is a third-party application not officially supported by Proton.",
         "data": {
           "url": "Bridge URL",
           "api_token": "API token"
         },
         "data_description": {
           "url": "Address of the bridge, including the port.",
-          "api_token": "Must match the `api_token` option of the add-on."
+          "api_token": "Must match the `api_token` option of the app."
         }
       },
       "hassio_confirm": {
         "title": "Proton Drive Bridge discovered",
-        "description": "Set up Proton Drive Backup using the {addon} add-on?\n\nThis is a third-party application not officially supported by Proton."
+        "description": "Set up Proton Drive Backup using the {addon} app?\n\nThis is a third-party application not officially supported by Proton."
       },
       "account": {
         "title": "Proton account",
@@ -61,7 +61,7 @@
       "wait_for_sign_in": "Open the link below and sign in to your Proton account so the bridge can access your Proton Drive. You can also open it on another device. The link is valid for about 10 minutes, and this window continues on its own once you have signed in.\n\n[Sign in at Proton]({url})\n\n{url}"
     },
     "error": {
-      "cannot_connect": "Could not reach the Proton Drive Bridge. Check that the add-on is running and the address is correct.",
+      "cannot_connect": "Could not reach the Proton Drive Bridge. Check that the app is running and the address is correct.",
       "invalid_api_token": "The bridge rejected the API token.",
       "invalid_url": "Enter a valid URL such as `http://a1b2c3d4-proton-drive-bridge:8099`.",
       "invalid_folder": "Enter a folder name such as `Home Assistant Backups` or `Backups/Home Assistant`.",
@@ -71,7 +71,7 @@
     "abort": {
       "already_configured": "This bridge or Proton account is already configured.",
       "already_in_progress": "Configuration flow is already in progress.",
-      "discovery_invalid": "The discovered add-on did not provide a usable address and token.",
+      "discovery_invalid": "The discovered app did not provide a usable address and token.",
       "wrong_account": "The bridge is signed in as {email}, which is not the Proton account of this entry.",
       "reauth_successful": "Re-authentication was successful.",
       "reconfigure_successful": "Re-configuration was successful."

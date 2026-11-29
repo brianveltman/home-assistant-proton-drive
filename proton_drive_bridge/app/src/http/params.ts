@@ -1,42 +1,34 @@
 import { BadRequestError } from '../errors';
 
-/** Query parameter naming the Drive folder (below "My files") to operate on. */
-export function folderParam(url: URL): string {
-    const folder = url.searchParams.get('folder')?.trim();
-    if (!folder) {
-        throw new BadRequestError('Query parameter "folder" is required', 'missing_folder');
+/** Query parameter naming the Drive folder path (below "My files") to operate on. */
+export function pathParam(url: URL): string {
+    const path = url.searchParams.get('path')?.trim();
+    if (!path) {
+        throw new BadRequestError('Query parameter "path" is required', 'missing_path');
     }
-    return folder;
+    return path;
 }
 
-/** Decodes a header carrying base64 encoded UTF-8 (used for non-ASCII values). */
-export function base64Header(request: Request, name: string): string | undefined {
-    const raw = request.headers.get(name);
-    if (!raw) {
+/** Required query parameter naming a file within a folder. */
+export function nameParam(url: URL): string {
+    const name = url.searchParams.get('name')?.trim();
+    if (!name) {
+        throw new BadRequestError('Query parameter "name" is required', 'missing_name');
+    }
+    return name;
+}
+
+/** Optional non-negative integer query parameter. */
+export function optionalIntParam(url: URL, key: string): number | undefined {
+    const raw = url.searchParams.get(key);
+    if (raw === null) {
         return undefined;
     }
-    try {
-        return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(raw.trim(), 'base64'));
-    } catch {
-        throw new BadRequestError(`Header "${name}" is not base64 encoded UTF-8`, 'invalid_header');
+    const value = Number.parseInt(raw, 10);
+    if (!Number.isSafeInteger(value) || value < 0) {
+        throw new BadRequestError(`Query parameter "${key}" must be a non-negative integer`, 'invalid_query');
     }
-}
-
-export function jsonObjectHeader(request: Request, name: string): Record<string, unknown> {
-    const decoded = base64Header(request, name);
-    if (!decoded) {
-        throw new BadRequestError(`Header "${name}" is required`, 'missing_header');
-    }
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(decoded);
-    } catch {
-        throw new BadRequestError(`Header "${name}" does not contain valid JSON`, 'invalid_header');
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-        throw new BadRequestError(`Header "${name}" must contain a JSON object`, 'invalid_header');
-    }
-    return parsed as Record<string, unknown>;
+    return value;
 }
 
 /**
