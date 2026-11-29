@@ -1,0 +1,126 @@
+# Testing
+
+Two kinds of testing are covered here:
+
+1. [Automated tests](#automated-tests) — unit tests, type-checking and linting for both parts.
+2. [Testing on Home Assistant](#testing-on-home-assistant) — installing the integration and the add-on from local files (no git push, no published repository) and running a real backup to Proton Drive.
+
+## Automated tests
+
+### Bridge (TypeScript, Bun)
+
+From `proton_drive_bridge/app`:
+
+```bash
+bun install          # once
+bun run check-types  # tsc --noEmit
+bun test
+```
+
+No local Bun? Run the same checks in the official Bun image:
+
+```bash
+cd proton_drive_bridge/app
+docker run --rm -v "$PWD":/app -w /app oven/bun:1-alpine \
+  sh -c "bun install && bun run check-types && bun test"
+```
+
+### Integration (Python, pytest)
+
+From the repository root, in a Python 3.13+ virtualenv:
+
+```bash
+pip install pytest-homeassistant-custom-component aioresponses ruff
+ruff check custom_components tests
+pytest tests/
+```
+
+## Testing on Home Assistant
+
+Both parts install from local files, so you can test a build before publishing anything.
+These steps target **Home Assistant OS / Supervised** (which can run add-ons). On other
+installations the bridge runs as a plain container instead — see
+[Running outside Home Assistant](proton_drive_bridge/DOCS.md#running-outside-home-assistant-advanced).
+
+### 1. Package the two parts
+
+From the repository root:
+
+```bash
+# Integration -> /config/custom_components/proton_drive
+tar --exclude '__pycache__' -czf proton_drive-integration.tgz -C custom_components proton_drive
+
+# Add-on -> /addons/proton_drive_bridge
+tar --exclude node_modules --exclude data -czf proton_drive-bridge-addon.tgz proton_drive_bridge
+```
+
+### 2. Copy them onto the Home Assistant host
+
+Install the **Samba share** or **Advanced SSH & Web Terminal** add-on to reach the `config`
+and `addons` shares, then extract so that you end up with:
+
+- `/config/custom_components/proton_drive/` (create `custom_components` if it does not exist)
+- `/addons/proton_drive_bridge/`
+
+With an SSH/terminal add-on:
+
+```bash
+tar -xzf proton_drive-integration.tgz -C /config/custom_components/
+tar -xzf proton_drive-bridge-addon.tgz -C /addons/
+```
+
+### 3. Install the integration
+
+Restart Home Assistant (**Settings → System → ⋮ → Restart Home Assistant**) so it loads the
+new custom integration. A Core restart is enough, and it also reloads translations.
+
+### 4. Install and configure the add-on
+
+1. **Settings → Add-ons → Add-on store → ⋮ → Reload**. A **Local add-ons** section now lists **Proton Drive Bridge**.
+2. Open it and **Install**. Supervisor builds the image on the device; the first build downloads dependencies and takes a few minutes.
+3. In **Configuration**, set `api_token` to a long random string (`openssl rand -hex 24`), set `log_level: debug` for the first run, and save.
+4. **Start** the add-on and open the **Log** tab. It should report the SDK version and `No Proton session yet`.
+
+### 5. Connect the integration
+
+Home Assistant usually discovers the add-on and offers a **Proton Drive Backup** entry under
+**Settings → Devices & services → Configure**. If it does not appear, add it manually with
+**Add integration → Proton Drive Backup** and enter:
+
+- **URL:** `http://local-proton-drive-bridge:8099` (the add-on's internal hostname; no port mapping needed)
+- **API token:** the same secret
+
+Then open the **Sign in at Proton** link shown in the dialog, complete the login on Proton's
+own site (two-factor, passkeys and two-password accounts all work), and choose the folder for
+backups (default `Home Assistant Backups`). The dialog continues on its own once you have signed in.
+
+### 6. Run a backup
+
+**Settings → System → Backups** → create a backup with the **Proton Drive** location selected,
+and watch the add-on log. In the Proton Drive web app, the chosen folder should then contain
+`<name>.tar` and `<name>.metadata.json`. Exercise download/restore and delete from the same
+screen to cover the rest of the agent.
+
+### Re-deploying a change
+
+- **Integration change:** replace `/config/custom_components/proton_drive/` and **restart Home Assistant**. Translations are only reloaded on restart.
+- **Add-on (bridge) change:** replace `/addons/proton_drive_bridge/`, then use the add-on's **⋮ → Rebuild** (not Restart) so Supervisor rebuilds the image from the new source. The Proton session in the add-on's `/data` is preserved, so you do not need to sign in again.
+
+### Optional: smoke-test the bridge without Home Assistant
+
+The bridge is a plain container, so you can exercise the Proton path on any machine with Docker:
+
+```bash
+cd proton_drive_bridge
+docker build -t proton-drive-bridge .
+docker run --rm -p 8099:8099 \
+  -e BRIDGE_API_TOKEN=smoke-test-token-please-change \
+  -v "$PWD/_data":/data proton-drive-bridge
+```
+
+Then, against `http://localhost:8099`:
+
+- `GET /api/v1/health` — no token required.
+- `POST /api/v1/session/sign-in` with header `Authorization: Bearer smoke-test-token-please-change` → open the returned `sign_in_url`, sign in, then poll `GET /api/v1/session/sign-in/<id>` until it reports `done`.
+
+This is the quickest way to confirm Proton sign-in and the SDK in isolation, before involving Home Assistant.

@@ -1,0 +1,15 @@
+{
+    "name": "proton-drive-sdk-account",
+    "private": true,
+    "version": "0.0.1",
+    "description": "Incubating Proton account module for login, session, and account API access (vendored from ProtonDriveApps/sdk)",
+    "license": "MIT",
+    "type": "module",
+    "main": "src/index.ts",
+    "dependencies": {
+        "ky": "^1.14.3"
+    },
+    "peerDependencies": {
+        "@protontech/crypto": "^2.2.0"
+    }
+}

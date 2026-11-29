@@ -1,0 +1,27 @@
+name: Proton Drive Bridge
+version: 0.1.0
+slug: proton_drive_bridge
+description: Stores Home Assistant backups in Proton Drive using the official Proton Drive SDK (companion of the Proton Drive Backup integration)
+url: https://github.com/brianveltman/home-assistant-proton-drive
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: services
+boot: auto
+hassio_api: true
+hassio_role: default
+discovery:
+  - proton_drive
+ports:
+  8099/tcp: null
+ports_description:
+  8099/tcp: Bridge API. Leave disabled unless Home Assistant runs outside this host.
+options:
+  api_token: ""
+  log_level: info
+  permanently_delete: true
+schema:
+  api_token: password
+  log_level: list(debug|info|warning|error)
+  permanently_delete: bool

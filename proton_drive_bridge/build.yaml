@@ -1,0 +1,8 @@
+build_from:
+  aarch64: oven/bun:1-alpine
+  amd64: oven/bun:1-alpine
+labels:
+  org.opencontainers.image.title: Proton Drive Bridge
+  org.opencontainers.image.description: Home Assistant backup bridge for Proton Drive built on the official Proton Drive SDK
+  org.opencontainers.image.source: https://github.com/brianveltman/home-assistant-proton-drive
+  org.opencontainers.image.licenses: MIT

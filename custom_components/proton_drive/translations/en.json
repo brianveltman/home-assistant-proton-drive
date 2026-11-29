@@ -1,0 +1,100 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to the Proton Drive Bridge",
+        "description": "Enter the address of the Proton Drive Bridge add-on and the API token you configured in its options. The hostname is shown on the add-on page, for example `http://a1b2c3d4-proton-drive-bridge:8099`.\n\nThis is a third-party application not officially supported by Proton.",
+        "data": {
+          "url": "Bridge URL",
+          "api_token": "API token"
+        },
+        "data_description": {
+          "url": "Address of the bridge, including the port.",
+          "api_token": "Must match the `api_token` option of the add-on."
+        }
+      },
+      "hassio_confirm": {
+        "title": "Proton Drive Bridge discovered",
+        "description": "Set up Proton Drive Backup using the {addon} add-on?\n\nThis is a third-party application not officially supported by Proton."
+      },
+      "account": {
+        "title": "Proton account",
+        "description": "The bridge is already signed in as {email}.",
+        "menu_options": {
+          "keep_account": "Use {email}",
+          "sign_in": "Sign in with another Proton account"
+        }
+      },
+      "sign_in": {
+        "title": "Sign in to Proton",
+        "description": "Open the link below and sign in to your Proton account to allow the bridge to access your Proton Drive. You can also open the link on another device. It is valid for 10 minutes.\n\n[Sign in at Proton]({url})\n\n{url}"
+      },
+      "sign_in_failed": {
+        "title": "Sign-in did not complete",
+        "description": "The Proton sign-in failed: {error}\n\nSubmit to try again."
+      },
+      "folder": {
+        "title": "Backup folder",
+        "description": "Signed in as {email}. Backups are stored in this folder under *My files* in Proton Drive. It is created when the first backup is uploaded. Use `/` to nest folders.",
+        "data": {
+          "folder": "Folder"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Proton Drive Backup",
+        "description": "The bridge for {email} needs attention. Confirm the bridge address and API token; if the Proton session expired you will be asked to sign in again.",
+        "data": {
+          "url": "Bridge URL",
+          "api_token": "API token"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Proton Drive Backup",
+        "data": {
+          "url": "Bridge URL",
+          "api_token": "API token",
+          "folder": "Folder"
+        }
+      }
+    },
+    "progress": {
+      "wait_for_sign_in": "Open the link below and sign in to your Proton account so the bridge can access your Proton Drive. You can also open it on another device. The link is valid for about 10 minutes, and this window continues on its own once you have signed in.\n\n[Sign in at Proton]({url})\n\n{url}"
+    },
+    "error": {
+      "cannot_connect": "Could not reach the Proton Drive Bridge. Check that the add-on is running and the address is correct.",
+      "invalid_api_token": "The bridge rejected the API token.",
+      "invalid_url": "Enter a valid URL such as `http://a1b2c3d4-proton-drive-bridge:8099`.",
+      "invalid_folder": "Enter a folder name such as `Home Assistant Backups` or `Backups/Home Assistant`.",
+      "bridge_error": "The bridge reported an error: {error}",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "This bridge or Proton account is already configured.",
+      "already_in_progress": "Configuration flow is already in progress.",
+      "discovery_invalid": "The discovered add-on did not provide a usable address and token.",
+      "wrong_account": "The bridge is signed in as {email}, which is not the Proton account of this entry.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Re-configuration was successful."
+    }
+  },
+  "exceptions": {
+    "not_signed_in": {
+      "message": "The Proton Drive Bridge is not signed in to Proton; re-authenticate the integration."
+    },
+    "invalid_api_token": {
+      "message": "The Proton Drive Bridge rejected the API token."
+    },
+    "cannot_connect": {
+      "message": "Cannot reach the Proton Drive Bridge."
+    },
+    "bridge_error": {
+      "message": "Proton Drive backup operation failed: {error}"
+    },
+    "timeout": {
+      "message": "Proton Drive backup operation timed out."
+    },
+    "wrong_account": {
+      "message": "The Proton Drive Bridge is signed in as {email}, which is a different Proton account."
+    }
+  }
+}

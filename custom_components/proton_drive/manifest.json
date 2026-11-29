@@ -1,0 +1,14 @@
+{
+  "domain": "proton_drive",
+  "name": "Proton Drive Backup",
+  "after_dependencies": ["backup", "hassio"],
+  "codeowners": ["@brianveltman"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/brianveltman/home-assistant-proton-drive",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/brianveltman/home-assistant-proton-drive/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

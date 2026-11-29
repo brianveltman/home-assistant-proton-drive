@@ -1,0 +1,60 @@
+# Contributing
+
+## Repository layout
+
+```
+custom_components/proton_drive/   Home Assistant integration (Python backup agent)
+proton_drive_bridge/              Home Assistant add-on
+  config.yaml, build.yaml         Add-on manifest and build config
+  Dockerfile                      Add-on image (Bun on Alpine)
+  app/                            Bridge service (TypeScript, runs on Bun)
+    src/                          Source
+      config.ts, logger.ts        Config loading and logging
+      proton/                     Proton session, login, Drive SDK wiring
+      drive/                      Backup store, folder resolver, streaming
+      http/                       HTTP API (routes, auth, error mapping)
+      supervisor/                 Supervisor discovery
+      main.ts                     Entry point
+    test/                         Bun unit tests
+    vendor/                       Vendored Proton account module (MIT, from the SDK repo)
+    patches/                      Patch applied to @protontech/crypto
+tests/                            Integration tests (pytest)
+```
+
+## The bridge
+
+The bridge is written in TypeScript and runs on [Bun](https://bun.sh) (the same runtime the official Proton Drive CLI uses). It depends on the published SDK packages `@protontech/drive-sdk` and `@protontech/crypto`, plus a vendored copy of the SDK's incubating **account** module (Proton does not publish that module to npm). The account module is an unmodified copy; see `proton_drive_bridge/app/vendor/proton-drive-sdk-account/VENDORED.md` for the source commit and how to update it.
+
+### Working on the bridge
+
+```bash
+cd proton_drive_bridge/app
+bun install
+bun run check-types
+bun test
+```
+
+Bun is required. If you do not have it locally, run the same checks in the official image:
+
+```bash
+cd proton_drive_bridge/app
+docker run --rm -v "$PWD":/app -w /app oven/bun:1-alpine \
+  sh -c "bun install && bun run check-types && bun test"
+```
+
+See [`TESTING.md`](TESTING.md) for installing both parts on Home Assistant and running a real backup.
+
+## The integration
+
+```bash
+# From the repository root, in a Python 3.14 virtualenv:
+pip install pytest-homeassistant-custom-component aioresponses ruff
+ruff check custom_components tests
+pytest tests/
+```
+
+## Conventions
+
+- Python: Home Assistant's style, enforced by `ruff` (configured in `pyproject.toml`).
+- The integration never handles Proton credentials; all account access is in the bridge.
+- Commit messages and PRs follow the repository's standard template.

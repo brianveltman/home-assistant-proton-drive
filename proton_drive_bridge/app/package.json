@@ -1,0 +1,31 @@
+{
+    "name": "proton-drive-ha-bridge",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "description": "Home Assistant backup bridge for Proton Drive, built on the official Proton Drive SDK",
+    "license": "MIT",
+    "workspaces": [
+        "vendor/*"
+    ],
+    "scripts": {
+        "start": "bun run src/main.ts",
+        "dev": "BRIDGE_DATA_DIR=./data bun --watch run src/main.ts",
+        "check-types": "tsc --noEmit",
+        "test": "bun test"
+    },
+    "dependencies": {
+        "@protontech/crypto": "2.2.0",
+        "@protontech/drive-sdk": "0.24.0",
+        "ky": "^1.14.3",
+        "proton-drive-sdk-account": "workspace:*"
+    },
+    "devDependencies": {
+        "@protontech/global-types": "^1.0.0",
+        "@types/bun": "^1.4.5",
+        "typescript": "^5.9.3"
+    },
+    "patchedDependencies": {
+        "@protontech/crypto@2.2.0": "patches/@protontech%2Fcrypto@2.2.0.patch"
+    }
+}

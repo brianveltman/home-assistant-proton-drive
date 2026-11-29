@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Node / Bun
+node_modules/
+*.tsbuildinfo
+.eslintcache
+
+# Local runtime data of the bridge (never commit sessions)
+proton_drive_bridge/app/data/
+/data/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

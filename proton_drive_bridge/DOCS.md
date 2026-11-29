@@ -1,0 +1,66 @@
+# Proton Drive Bridge
+
+This add-on runs the official [Proton Drive SDK](https://github.com/ProtonDriveApps/sdk) and exposes a small HTTP API that the **Proton Drive Backup** integration uses to store Home Assistant backups in Proton Drive.
+
+All Proton account access and all encryption happen inside this add-on. Your Proton password is entered on Proton's own website during sign-in and is never sent to Home Assistant or stored by this add-on.
+
+> This is a third-party application not officially supported by Proton.
+
+## Configuration
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `api_token` | _(required)_ | Shared secret the integration uses to authenticate to the bridge. Use a long random value, e.g. `openssl rand -hex 24`. Keep it secret. |
+| `log_level` | `info` | One of `debug`, `info`, `warning`, `error`. Use `debug` when troubleshooting. |
+| `permanently_delete` | `true` | When `true`, backups removed by Home Assistant are deleted permanently and free up Proton Drive storage right away. When `false` they are only moved to the Proton Drive trash. |
+
+Example:
+
+```yaml
+api_token: "REPLACE_WITH_A_LONG_RANDOM_SECRET"
+log_level: info
+permanently_delete: true
+```
+
+## Setup
+
+1. Set `api_token` and start the add-on.
+2. Home Assistant discovers the add-on and offers to set up the **Proton Drive Backup** integration. Accept it (or add the integration manually and enter the bridge URL and the same token).
+3. Sign in to Proton in your browser when prompted, and pick the folder for backups.
+
+## Where backups are stored
+
+Backups are stored under **My files** in Proton Drive, in the folder you choose during setup (default `Home Assistant Backups`). Each backup is stored as two files:
+
+- `<name>.tar` — the backup archive, uploaded exactly as Home Assistant produced it.
+- `<name>.metadata.json` — the backup's metadata, used to list backups without downloading them.
+
+You may rename the folder in Proton Drive, but do not rename or edit these files, or Home Assistant will no longer recognise the backups.
+
+## Signing in again / signing out
+
+The add-on keeps your Proton session in `/data` (add-on storage), encrypted key material included, with file permissions restricted to the add-on. To sign out, delete the integration, or re-authenticate it from **Settings → Devices & services** if the session expires. Reinstalling or resetting the add-on clears the stored session.
+
+## Networking
+
+The bridge listens on port `8099` inside the add-on network. You do not need to expose this port on your host: the integration reaches the bridge over Home Assistant's internal network using the add-on hostname. When you add the integration manually, the bridge URL is `http://<add-on-hostname>:8099`; for a locally installed add-on the hostname is `local-proton-drive-bridge` (so `http://local-proton-drive-bridge:8099`). Only enable the port mapping if you run Home Assistant on a different host than the add-on.
+
+## Running outside Home Assistant (advanced)
+
+The bridge is a plain container and can run next to a Home Assistant installation that cannot use add-ons (for example Home Assistant Container). Build the image from `proton_drive_bridge/` and run it with:
+
+- `BRIDGE_API_TOKEN` — the shared secret (required).
+- `BRIDGE_PORT` — port to listen on (default `8099`).
+- `BRIDGE_DATA_DIR` — directory for the session and client id (mount a volume to persist it; default `/data`).
+- `BRIDGE_LOG_LEVEL` — `debug` | `info` | `warning` | `error`.
+- `BRIDGE_PERMANENTLY_DELETE` — `true` or `false`.
+
+Then add the **Proton Drive Backup** integration manually and point it at `http://<host>:8099` with the token.
+
+## Troubleshooting
+
+- **The integration says it cannot connect.** Check the add-on is running and that the URL and token match the add-on options.
+- **The integration asks to re-authenticate.** The Proton session expired or was revoked. Open the integration and follow the sign-in prompt again.
+- **Uploads fail with a rate-limit error.** Proton applies the same rate limits to third-party clients as to its own apps. Avoid running many simultaneous backups to Proton Drive.
+
+Set `log_level: debug` and check the add-on log for details.
