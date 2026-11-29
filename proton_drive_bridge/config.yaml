@@ -1,7 +1,7 @@
 name: Proton Drive Bridge
 version: 0.1.0
 slug: proton_drive_bridge
-description: Stores Home Assistant backups in Proton Drive using the official Proton Drive SDK (companion of the Proton Drive Backup integration)
+description: Integrates Proton Drive with Home Assistant using the official Proton Drive SDK
 url: https://github.com/brianveltman/home-assistant-proton-drive
 arch:
   - aarch64

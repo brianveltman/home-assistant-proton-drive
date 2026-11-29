@@ -1,8 +1,8 @@
 # Proton Drive Bridge
 
-This add-on runs the official [Proton Drive SDK](https://github.com/ProtonDriveApps/sdk) and exposes a small HTTP API that the **Proton Drive Backup** integration uses to store Home Assistant backups in Proton Drive.
+This app runs the official [Proton Drive SDK](https://github.com/ProtonDriveApps/sdk) and exposes a minimal HTTP API for the **Proton Drive Backup** integration uses to store Home Assistant backups in Proton Drive.
 
-All Proton account access and all encryption happen inside this add-on. Your Proton password is entered on Proton's own website during sign-in and is never sent to Home Assistant or stored by this add-on.
+All Proton account access and all encryption happen with the official [Proton Drive SDK](https://github.com/ProtonDriveApps/sdk). Your Proton password is entered on Proton's own website during sign-in and is never sent to Home Assistant or stored by this application.
 
 > This is a third-party application not officially supported by Proton.
 

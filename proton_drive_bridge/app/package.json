@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "private": true,
     "type": "module",
-    "description": "Home Assistant backup bridge for Proton Drive, built on the official Proton Drive SDK",
+    "description": "Integrates Proton Drive with Home Assistant using the official Proton Drive SDK",
     "license": "MIT",
     "workspaces": [
         "vendor/*"
