@@ -1,6 +1,6 @@
 {
   "domain": "proton_drive",
-  "name": "Proton Drive Backup",
+  "name": "Proton Drive",
   "after_dependencies": ["backup", "hassio"],
   "codeowners": ["@brianveltman"],
   "config_flow": true,

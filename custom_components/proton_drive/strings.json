@@ -41,7 +41,7 @@
         }
       },
       "reauth_confirm": {
-        "title": "Re-authenticate Proton Drive Backup",
+        "title": "Re-authenticate Proton Drive",
         "description": "The bridge for {email} needs attention. Confirm the bridge address and API token; if the Proton session expired you will be asked to sign in again.",
         "data": {
           "url": "Bridge URL",
@@ -49,7 +49,7 @@
         }
       },
       "reconfigure": {
-        "title": "Reconfigure Proton Drive Backup",
+        "title": "Reconfigure Proton Drive",
         "data": {
           "url": "Bridge URL",
           "api_token": "API token",
