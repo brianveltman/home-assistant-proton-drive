@@ -1,6 +1,6 @@
 # Proton Drive Bridge
 
-This app runs the official [Proton Drive SDK](https://github.com/ProtonDriveApps/sdk) and exposes a minimal, token-protected HTTP **file-store** API on Home Assistant's internal network. Home Assistant integrations use it to store files in your Proton Drive; the **Proton Drive Backup** integration uses it to store backups. The app itself has no backup-specific logic.
+This app runs the official [Proton Drive SDK](https://github.com/ProtonDriveApps/sdk) and exposes a minimal, token-protected HTTP **file-store** API on Home Assistant's internal network. Home Assistant integrations use it to store files in your Proton Drive; the **Proton Drive Backup** integration uses it to store backups. The app itself has no backup-specific logic. It can hold several Proton sessions at once, and a single session can be shared by multiple backup agents, so you can back up to more than one Proton account and reuse a sign-in across agents.
 
 All Proton account access and all encryption happen with the official [Proton Drive SDK](https://github.com/ProtonDriveApps/sdk). Your Proton password is entered on Proton's own website during sign-in and is never sent to Home Assistant or stored by this application.
 
@@ -39,7 +39,7 @@ You may rename the folder in Proton Drive, but do not rename or edit these files
 
 ## Signing in again / signing out
 
-The app keeps your Proton session in `/data` (app storage), encrypted key material included, with file permissions restricted to the app. To sign out, delete the integration, or re-authenticate it from **Settings → Devices & services** if the session expires. Reinstalling or resetting the app clears the stored session.
+The app keeps each Proton session in `/data` (app storage), encrypted key material included, with file permissions restricted to the app. A session is signed out and deleted when the last backup agent using it is removed, so no stale sessions linger; removing one of several agents that share a session leaves the others working. Re-authenticate an agent from **Settings → Devices & services** if its session expires. Reinstalling or resetting the app clears all stored sessions.
 
 ## Networking
 

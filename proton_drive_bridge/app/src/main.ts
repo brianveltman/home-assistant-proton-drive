@@ -1,12 +1,12 @@
 import { mkdir } from 'node:fs/promises';
 
 import { BRIDGE_VERSION, ConfigError, loadConfig } from './config';
-import { FileStore } from './drive/files';
 import { errorMessage } from './errors';
 import { startServer } from './http/server';
 import { createBridgeService } from './http/service';
 import { ConsoleTelemetry } from './logger';
-import { DriveContext, SDK_VERSION } from './proton/drive';
+import { SDK_VERSION } from './proton/accountContext';
+import { BridgeContext } from './proton/bridgeContext';
 import { publishDiscovery } from './supervisor/discovery';
 
 async function main(): Promise<void> {
@@ -21,15 +21,15 @@ async function main(): Promise<void> {
     }
 
     await mkdir(config.dataDir, { recursive: true });
-    const context = await DriveContext.create(config, telemetry);
-    if (context.isLoggedIn()) {
-        logger.info(`Proton session restored for ${context.account.getCachedAccountInfo()?.email ?? 'unknown account'}`);
-    } else {
-        logger.info('No Proton session yet; sign in through the Home Assistant integration');
-    }
+    const bridge = await BridgeContext.create(config, telemetry);
+    const sessionCount = bridge.listSessions().length;
+    logger.info(
+        sessionCount > 0
+            ? `Restored ${sessionCount} Proton session(s)`
+            : 'No Proton sessions yet; sign in through the Home Assistant integration',
+    );
 
-    const store = new FileStore(context, { permanentlyDelete: config.permanentlyDelete }, telemetry.getLogger('files'));
-    const service = createBridgeService({ context, store, config, logger: telemetry.getLogger('http') });
+    const service = createBridgeService({ bridge, config, logger: telemetry.getLogger('http') });
     const server = startServer(service, { host: config.host, port: config.port, logger });
 
     publishDiscovery(config, logger).catch((error: unknown) => {
@@ -38,7 +38,7 @@ async function main(): Promise<void> {
 
     const shutdown = (signal: string) => {
         logger.info(`Received ${signal}, shutting down`);
-        context.webLogin.cancelAll();
+        bridge.shutdown();
         void server.stop();
         setTimeout(() => process.exit(0), 5000).unref();
     };

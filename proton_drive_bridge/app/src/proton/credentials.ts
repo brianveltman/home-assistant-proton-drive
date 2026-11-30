@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { Logger } from '@protontech/drive-sdk';
@@ -8,6 +8,37 @@ import type { SessionCredentials, SessionInfo } from 'proton-drive-sdk-account';
 import { isErrno } from '../config';
 
 export const SESSION_FILE = 'proton-session.json';
+export const SESSION_FILE_PREFIX = 'proton-session-';
+
+/** File name holding one session, keyed by its bridge-generated session id. */
+export function sessionFileName(sessionId: string): string {
+    return `${SESSION_FILE_PREFIX}${sessionId}.json`;
+}
+
+/**
+ * Returns the ids of all stored sessions in the data directory. Matches only
+ * `proton-session-<id>.json`, so any legacy single-session `proton-session.json`
+ * is ignored.
+ */
+export async function listSessionIds(dataDir: string): Promise<string[]> {
+    let names: string[];
+    try {
+        names = await readdir(dataDir);
+    } catch (error: unknown) {
+        if (isErrno(error, 'ENOENT')) {
+            return [];
+        }
+        throw error;
+    }
+    const ids: string[] = [];
+    for (const name of names) {
+        const match = /^proton-session-(.+)\.json$/.exec(name);
+        if (match) {
+            ids.push(match[1]);
+        }
+    }
+    return ids;
+}
 
 export interface StoredAccountInfo {
     uid: string;
@@ -45,8 +76,9 @@ export class FileSessionCredentials implements SessionCredentials {
     constructor(
         dataDir: string,
         private readonly logger: Logger,
+        fileName: string = SESSION_FILE,
     ) {
-        this.filePath = path.join(dataDir, SESSION_FILE);
+        this.filePath = path.join(dataDir, fileName);
     }
 
     on(_event: 'sessionInfoChanged', callback: () => void): void {

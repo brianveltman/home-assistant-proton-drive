@@ -1,8 +1,10 @@
 """Client for the Proton Drive Bridge app.
 
-The bridge exposes a generic file/folder store on top of Proton Drive. This
-client is deliberately free of any backup-specific knowledge; the Home
-Assistant backup convention lives in `backup_store.py`.
+The bridge is a multi-tenant, generic file store: it holds several Proton
+sessions at once, each identified by a bridge-generated session id and shared by
+one or more Home Assistant backup agents. File operations are scoped to the
+session this client was created for; sign-in is bridge-global. No backup-specific
+knowledge lives here (see `backup_store.py`).
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ class BridgeAuthError(BridgeError):
 
 
 class BridgeNotSignedInError(BridgeError):
-    """The bridge has no valid Proton session."""
+    """The session has no valid Proton login."""
 
 
 class BridgeNotFoundError(BridgeError):
@@ -59,7 +61,7 @@ class BridgeNotFoundError(BridgeError):
 
 @dataclass(frozen=True, kw_only=True)
 class AccountInfo:
-    """Proton account signed in on the bridge."""
+    """Proton account of a session."""
 
     uid: str
     email: str
@@ -81,9 +83,17 @@ class AccountInfo:
 
 @dataclass(frozen=True, kw_only=True)
 class SessionStatus:
-    """Sign-in state of the bridge."""
+    """Sign-in state of a session."""
 
     signed_in: bool
+    account: AccountInfo | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class SessionSummary:
+    """A Proton session held by the bridge, as listed by `GET /sessions`."""
+
+    session_id: str
     account: AccountInfo | None
 
 
@@ -101,6 +111,7 @@ class SignInStatus:
     """Progress of a browser sign-in."""
 
     status: Literal["pending", "done", "error"]
+    session_id: str | None = None
     account: AccountInfo | None = None
     error: str | None = None
     code: str | None = None
@@ -115,7 +126,6 @@ class FileEntry:
     uid: str
     size: int | None = None
     media_type: str | None = None
-    # Present for small files when the listing was asked to inline content.
     content: bytes | None = None
 
 
@@ -152,18 +162,32 @@ def _parse_file_entry(data: dict[str, Any]) -> FileEntry | None:
 
 
 class ProtonDriveBridgeClient:
-    """Talks to the Proton Drive Bridge app over HTTP."""
+    """Talks to the Proton Drive Bridge app over HTTP, scoped to one session."""
 
-    def __init__(self, session: ClientSession, url: str, api_token: str) -> None:
-        """Initialize the client."""
+    def __init__(
+        self, session: ClientSession, url: str, api_token: str, session_id: str | None = None
+    ) -> None:
+        """Initialize the client. `session_id` is required for file operations."""
         self._session = session
         self._base_url = url.rstrip("/") + API_PREFIX
         self._headers = {"Authorization": f"Bearer {api_token}"}
+        self._session_id = session_id
 
     @property
     def url(self) -> str:
         """Return the base URL of the bridge."""
         return self._base_url.removesuffix(API_PREFIX)
+
+    @property
+    def session_id(self) -> str | None:
+        """Return the session this client is scoped to, if any."""
+        return self._session_id
+
+    def _session_base(self) -> str:
+        """Return the per-session path prefix, or fail if no session is set."""
+        if not self._session_id:
+            raise BridgeError("No Proton session selected", code="no_session")
+        return f"/sessions/{self._session_id}"
 
     async def _request(
         self,
@@ -236,19 +260,67 @@ class ProtonDriveBridgeClient:
         return result
 
     # ------------------------------------------------------------------
-    # System and session
+    # System and sign-in (bridge-global)
     # ------------------------------------------------------------------
 
     async def async_health(self) -> dict[str, Any]:
         """Return the bridge health information (no token required)."""
         return await self._request_json("GET", "/health")
 
+    async def async_start_sign_in(self) -> SignInAttempt:
+        """Start a browser based Proton sign-in that creates a new session."""
+        data = await self._request_json("POST", "/sessions/sign-in")
+        return SignInAttempt(
+            id=str(data["id"]),
+            sign_in_url=str(data["sign_in_url"]),
+            expires_in=int(data.get("expires_in", 600)),
+        )
+
+    async def async_sign_in_status(self, attempt_id: str) -> SignInStatus:
+        """Return the progress of a browser sign-in."""
+        data = await self._request_json("GET", f"/sessions/sign-in/{attempt_id}")
+        status = data.get("status")
+        if status not in ("pending", "done", "error"):
+            raise BridgeError("Invalid sign-in status from bridge", code="invalid_response")
+        account = data.get("account")
+        return SignInStatus(
+            status=status,
+            session_id=data.get("session_id"),
+            account=AccountInfo.from_dict(account) if account else None,
+            error=data.get("error"),
+            code=data.get("code"),
+        )
+
+    async def async_cancel_sign_in(self, attempt_id: str) -> None:
+        """Cancel a browser sign-in (discarding its pending session)."""
+        await self._request_json("DELETE", f"/sessions/sign-in/{attempt_id}")
+
+    async def async_list_sessions(self) -> list[SessionSummary]:
+        """List the Proton sessions the bridge currently holds."""
+        data = await self._request_json("GET", "/sessions")
+        sessions: list[SessionSummary] = []
+        for item in data.get("sessions", []):
+            if not isinstance(item, dict) or "session_id" not in item:
+                continue
+            account = item.get("account")
+            sessions.append(
+                SessionSummary(
+                    session_id=str(item["session_id"]),
+                    account=AccountInfo.from_dict(account) if account else None,
+                )
+            )
+        return sessions
+
+    # ------------------------------------------------------------------
+    # Session (scoped)
+    # ------------------------------------------------------------------
+
     async def async_session_status(self, *, verify: bool = False) -> SessionStatus:
-        """Return whether the bridge is signed in to Proton."""
+        """Return whether this client's session is signed in to Proton."""
         params = {"verify": "1"} if verify else None
         data = await self._request_json(
             "GET",
-            "/session",
+            self._session_base(),
             params=params,
             timeout=LIST_TIMEOUT if verify else DEFAULT_TIMEOUT,
         )
@@ -258,39 +330,12 @@ class ProtonDriveBridgeClient:
             account=AccountInfo.from_dict(account) if account else None,
         )
 
-    async def async_start_sign_in(self) -> SignInAttempt:
-        """Start a browser based Proton sign-in."""
-        data = await self._request_json("POST", "/session/sign-in")
-        return SignInAttempt(
-            id=str(data["id"]),
-            sign_in_url=str(data["sign_in_url"]),
-            expires_in=int(data.get("expires_in", 600)),
-        )
-
-    async def async_sign_in_status(self, attempt_id: str) -> SignInStatus:
-        """Return the progress of a browser sign-in."""
-        data = await self._request_json("GET", f"/session/sign-in/{attempt_id}")
-        status = data.get("status")
-        if status not in ("pending", "done", "error"):
-            raise BridgeError("Invalid sign-in status from bridge", code="invalid_response")
-        account = data.get("account")
-        return SignInStatus(
-            status=status,
-            account=AccountInfo.from_dict(account) if account else None,
-            error=data.get("error"),
-            code=data.get("code"),
-        )
-
-    async def async_cancel_sign_in(self, attempt_id: str) -> None:
-        """Cancel a browser sign-in."""
-        await self._request_json("DELETE", f"/session/sign-in/{attempt_id}")
-
     async def async_sign_out(self) -> None:
-        """Sign out of Proton on the bridge."""
-        await self._request_json("DELETE", "/session")
+        """Sign out and delete this client's session on the bridge."""
+        await self._request_json("DELETE", self._session_base())
 
     # ------------------------------------------------------------------
-    # Generic file store
+    # Generic file store (scoped to this session)
     # ------------------------------------------------------------------
 
     async def async_list_files(
@@ -300,7 +345,9 @@ class ProtonDriveBridgeClient:
         params = {"path": path}
         if inline_max_bytes is not None:
             params["inline_max_bytes"] = str(inline_max_bytes)
-        data = await self._request_json("GET", "/files", params=params, timeout=LIST_TIMEOUT)
+        data = await self._request_json(
+            "GET", f"{self._session_base()}/files", params=params, timeout=LIST_TIMEOUT
+        )
         return [
             entry
             for item in data.get("entries", [])
@@ -309,7 +356,9 @@ class ProtonDriveBridgeClient:
 
     async def async_ensure_folder(self, path: str) -> None:
         """Create a folder (and any missing parents) if it does not exist."""
-        await self._request_json("POST", "/files/folder", params={"path": path})
+        await self._request_json(
+            "POST", f"{self._session_base()}/files/folder", params={"path": path}
+        )
 
     async def async_upload_file(
         self,
@@ -331,7 +380,7 @@ class ProtonDriveBridgeClient:
             headers[HEADER_MODIFIED_TIME] = modified.isoformat()
         data = await self._request_json(
             "PUT",
-            "/files",
+            f"{self._session_base()}/files",
             params={"path": path, "name": name},
             headers=headers,
             data=await open_stream(),
@@ -348,7 +397,7 @@ class ProtonDriveBridgeClient:
         """Download a file as a stream of bytes."""
         response = await self._request(
             "GET",
-            "/files/content",
+            f"{self._session_base()}/files/content",
             params={"path": path, "name": name},
             timeout=TRANSFER_TIMEOUT,
         )
@@ -369,5 +418,6 @@ class ProtonDriveBridgeClient:
     async def async_delete_file(self, path: str, name: str) -> None:
         """Delete a file (or folder) by name."""
         await self._request_json(
-            "DELETE", "/files", params={"path": path, "name": name}, timeout=LIST_TIMEOUT
+            "DELETE", f"{self._session_base()}/files", params={"path": path, "name": name},
+            timeout=LIST_TIMEOUT,
         )

@@ -29,6 +29,7 @@ Home Assistant Backup  ──►  proton_drive integration  ──HTTP──► 
 - Browser-based Proton sign-in (handles two-factor authentication, passkeys and two-password mode) — your password is entered on Proton's own website, never in Home Assistant.
 - End-to-end encrypted by Proton Drive. Each backup is already encrypted by Home Assistant when it is protected with a password; Proton Drive encrypts everything again at rest.
 - Automatic discovery: when the app is installed, Home Assistant offers to set up the integration for you.
+- **Multiple accounts:** add several backup agents for different Proton accounts. Each agent either reuses a Proton sign-in already on the bridge or signs in fresh, and a shared sign-in is signed out only once the last agent using it is removed — so no stale sessions linger.
 - The app is a general-purpose Proton Drive file store, so it is not limited to backups — other integrations can build on the same file API.
 
 ## Requirements
@@ -51,9 +52,9 @@ Home Assistant Backup  ──►  proton_drive integration  ──HTTP──► 
 
 ### 2. Set up the integration
 
-When the app is running, Home Assistant discovers it and shows a **Proton Drive Backup** entry under **Settings → Devices & services**. Click **Configure** and follow the prompts. If discovery does not appear, add it manually with **Add integration → Proton Drive Backup** and enter the bridge URL and the API token. When the app runs on the same Home Assistant host (the usual case) you reach it by its app hostname — for a locally installed app that is `http://local-proton-drive-bridge:8099`.
+When the app is running, Home Assistant discovers it and offers to set up a **Proton Drive** backup agent under **Settings → Devices & services**. Click **Configure** and follow the prompts. If discovery does not appear, add it manually with **Add integration → Proton Drive** and enter the bridge URL and the API token (for a locally installed app the URL is `http://local-proton-drive-bridge:8099`).
 
-During setup you sign in to Proton in your browser and choose the Proton Drive folder to store backups in (default: `Home Assistant Backups`).
+During setup you choose a Proton account — reuse one already signed in on the bridge, or sign in fresh in your browser — give the backup agent a name, and choose the Proton Drive folder for backups (default: `Home Assistant Backups`). **To add another**, open the integration and use **+ Add entry**; you can reuse an existing sign-in or add a different account. A sign-in shared by several agents is kept until the last of them is removed.
 
 The integration can be installed through [HACS](https://hacs.xyz/) (add this repository as a custom repository, category *Integration*) or by copying `custom_components/proton_drive` into your Home Assistant `config/custom_components` directory.
 

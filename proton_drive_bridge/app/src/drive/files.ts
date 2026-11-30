@@ -1,7 +1,7 @@
 import { type Logger, type NodeEntity, NodeType, type ProtonDriveClient } from '@protontech/drive-sdk';
 
 import { errorMessage, NotFoundError } from '../errors';
-import type { DriveContext } from '../proton/drive';
+import type { AccountContext } from '../proton/accountContext';
 import { FolderResolver, nodeName } from './folders';
 import { createCollector, createDownloadPipe } from './streams';
 
@@ -62,7 +62,7 @@ export class FileStore {
     private readonly resolvers = new WeakMap<ProtonDriveClient, FolderResolver>();
 
     constructor(
-        private readonly context: DriveContext,
+        private readonly context: AccountContext,
         private readonly options: FileStoreOptions,
         private readonly logger: Logger,
     ) {}

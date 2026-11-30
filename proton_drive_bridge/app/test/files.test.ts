@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { type Logger, type NodeEntity, NodeType, type ProtonDriveClient } from '@protontech/drive-sdk';
 
 import { FileStore } from '../src/drive/files';
-import type { DriveContext } from '../src/proton/drive';
+import type { AccountContext } from '../src/proton/accountContext';
 
 const silentLogger = {
     debug() {},
@@ -114,7 +114,7 @@ function stubSdk(): Stub {
 }
 
 function makeStore(sdk: ProtonDriveClient, permanentlyDelete: boolean): FileStore {
-    return new FileStore({ sdk } as unknown as DriveContext, { permanentlyDelete }, silentLogger);
+    return new FileStore({ sdk } as unknown as AccountContext, { permanentlyDelete }, silentLogger);
 }
 
 describe('FileStore', () => {

@@ -17,12 +17,11 @@
         "title": "Proton Drive Bridge discovered",
         "description": "Set up Proton Drive Backup using the {addon} app?\n\nThis is a third-party application not officially supported by Proton."
       },
-      "account": {
-        "title": "Proton account",
-        "description": "The bridge is already signed in as {email}.",
-        "menu_options": {
-          "keep_account": "Use {email}",
-          "sign_in": "Sign in with another Proton account"
+      "pick_session": {
+        "title": "Choose a Proton account",
+        "description": "Reuse a Proton account you already signed in on this bridge, or sign in to a new one. Several backup agents can share one account; it stays signed in until the last agent using it is removed.",
+        "data": {
+          "session": "Proton account"
         }
       },
       "sign_in": {
@@ -32,13 +31,6 @@
       "sign_in_failed": {
         "title": "Sign-in did not complete",
         "description": "The Proton sign-in failed: {error}\n\nSubmit to try again."
-      },
-      "folder": {
-        "title": "Backup folder",
-        "description": "Signed in as {email}. Backups are stored in this folder under *My files* in Proton Drive. It is created when the first backup is uploaded. Use `/` to nest folders.",
-        "data": {
-          "folder": "Folder"
-        }
       },
       "reauth_confirm": {
         "title": "Re-authenticate Proton Drive",
@@ -51,8 +43,17 @@
       "reconfigure": {
         "title": "Reconfigure Proton Drive",
         "data": {
+          "name": "Name",
           "url": "Bridge URL",
           "api_token": "API token",
+          "folder": "Folder"
+        }
+      },
+      "details": {
+        "title": "Name this backup agent",
+        "description": "Signed in as {email}. Give this backup location a name — you can add the same Proton account more than once — and choose the folder under *My files* where backups are stored. It is created when the first backup is uploaded; use `/` to nest folders.",
+        "data": {
+          "name": "Name",
           "folder": "Folder"
         }
       }
@@ -69,10 +70,10 @@
       "unknown": "Unexpected error"
     },
     "abort": {
-      "already_configured": "This bridge or Proton account is already configured.",
+      "already_configured": "The Proton Drive Bridge is already set up. Add more accounts from the integration page.",
       "already_in_progress": "Configuration flow is already in progress.",
       "discovery_invalid": "The discovered app did not provide a usable address and token.",
-      "wrong_account": "The bridge is signed in as {email}, which is not the Proton account of this entry.",
+      "wrong_account": "You signed in as {email}, which is not the Proton account of this backup agent.",
       "reauth_successful": "Re-authentication was successful.",
       "reconfigure_successful": "Re-configuration was successful."
     }

@@ -1,7 +1,7 @@
 import { BRIDGE_VERSION } from '../../config';
 import type { AccountInfo } from '../../proton/account';
+import { SDK_VERSION } from '../../proton/accountContext';
 import type { StoredAccountInfo } from '../../proton/credentials';
-import { type DriveContext, SDK_VERSION } from '../../proton/drive';
 import { jsonResponse } from '../respond';
 import type { Router } from '../router';
 
@@ -20,12 +20,6 @@ export function accountJson(account: StoredAccountInfo | AccountInfo): Record<st
     };
 }
 
-export function registerSystemRoutes(router: Router, prefix: string, context: DriveContext): void {
+export function registerSystemRoutes(router: Router, prefix: string): void {
     router.add('GET', `${prefix}/health`, () => healthResponse());
-
-    router.add('GET', `${prefix}/account`, async () => {
-        context.assertLoggedIn();
-        const account = await context.account.loadAccountInfo();
-        return jsonResponse({ account: accountJson(account) });
-    });
 }

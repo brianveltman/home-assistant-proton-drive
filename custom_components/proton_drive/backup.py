@@ -118,8 +118,10 @@ class ProtonDriveBackupAgent(BackupAgent):
         self._folder: str = entry.data.get(CONF_FOLDER, DEFAULT_FOLDER)
         self._store = ProtonDriveBackupStore(self._client, self._folder)
         self.name = entry.title
-        # The Proton account ID; stable across re-authentication.
-        self.unique_id = entry.unique_id or entry.entry_id
+        # The config entry id: stable across re-authentication (the bound
+        # session id changes), and unique per agent so the same Proton account
+        # can back several agents.
+        self.unique_id = entry.entry_id
         self._cache: dict[str, StoredBackup] = {}
         self._cache_expiration = time()
 

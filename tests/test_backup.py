@@ -23,17 +23,18 @@ from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from .conftest import (
-    ACCOUNT_UID,
     API,
     BACKUP_ID,
     BACKUP_METADATA,
+    ENTRY_ID,
     FILES_LISTING,
     METADATA_NAME,
+    SESSION_ID,
     TAR_NAME,
     bridge_error,
 )
 
-AGENT_ID = f"{DOMAIN}.{ACCOUNT_UID}"
+AGENT_ID = f"{DOMAIN}.{ENTRY_ID}"
 
 
 @pytest.fixture(autouse=True)
@@ -105,7 +106,7 @@ async def test_agents_backup_not_found(
 ) -> None:
     """Test an unknown backup is reported as missing."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/files", json={"entries": []})
+    mock_bridge.get(f"{API}/sessions/{SESSION_ID}/files", json={"entries": []})
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/details", "backup_id": BACKUP_ID})
     response = await client.receive_json()
@@ -127,7 +128,7 @@ async def test_agents_delete(
     assert response["result"]["agent_errors"] == {}
     deletes = [call for call in mock_bridge.mock_calls if call[0] == "DELETE"]
     assert len(deletes) == 2
-    assert all(call[1].path == "/api/v1/files" for call in deletes)
+    assert all(call[1].path == f"/api/v1/sessions/{SESSION_ID}/files" for call in deletes)
     assert all(call[1].query["path"] == "Home Assistant Backups" for call in deletes)
     assert {call[1].query["name"] for call in deletes} == {TAR_NAME, METADATA_NAME}
 
@@ -137,7 +138,7 @@ async def test_agents_delete_not_found_does_not_throw(
 ) -> None:
     """Test deleting a backup that does not exist is not an error."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/files", json={"entries": []})
+    mock_bridge.get(f"{API}/sessions/{SESSION_ID}/files", json={"entries": []})
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/delete", "backup_id": BACKUP_ID})
     response = await client.receive_json()
@@ -151,9 +152,9 @@ async def test_agents_delete_error(
 ) -> None:
     """Test a failing delete is reported with the bridge message."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/files", json=FILES_LISTING)
+    mock_bridge.get(f"{API}/sessions/{SESSION_ID}/files", json=FILES_LISTING)
     mock_bridge.delete(
-        f"{API}/files",
+        f"{API}/sessions/{SESSION_ID}/files",
         status=502,
         json=bridge_error("proton_server_error", "Proton is down"),
     )
@@ -180,7 +181,7 @@ async def test_agents_download_not_found(
 ) -> None:
     """Test downloading an unknown backup returns 404."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/files", json={"entries": []})
+    mock_bridge.get(f"{API}/sessions/{SESSION_ID}/files", json={"entries": []})
     client = await hass_client()
     resp = await client.get(f"/api/backup/download/{BACKUP_ID}?agent_id={AGENT_ID}")
     assert resp.status == 404
@@ -212,7 +213,7 @@ async def test_agents_upload(
     puts = [call for call in mock_bridge.mock_calls if call[0] == "PUT"]
     # One PUT for the tar archive, one for the metadata sidecar.
     assert len(puts) == 2
-    assert all(call[1].path == "/api/v1/files" for call in puts)
+    assert all(call[1].path == f"/api/v1/sessions/{SESSION_ID}/files" for call in puts)
     assert all(call[1].query["path"] == "Home Assistant Backups" for call in puts)
 
     tar_puts = [call for call in puts if call[1].query["name"].endswith(".tar")]
@@ -235,7 +236,9 @@ async def test_not_signed_in_triggers_reauth(
 ) -> None:
     """Test a bridge that lost its Proton session starts re-authentication."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/files", status=401, json=bridge_error("not_logged_in"))
+    mock_bridge.get(
+        f"{API}/sessions/{SESSION_ID}/files", status=401, json=bridge_error("not_logged_in")
+    )
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/details", "backup_id": BACKUP_ID})
     response = await client.receive_json()
@@ -255,7 +258,7 @@ async def test_cannot_connect_error(
 ) -> None:
     """Test an unreachable bridge is reported as an agent error."""
     mock_bridge.clear_requests()
-    mock_bridge.get(f"{API}/files", exc=ClientConnectionError())
+    mock_bridge.get(f"{API}/sessions/{SESSION_ID}/files", exc=ClientConnectionError())
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/info"})
     response = await client.receive_json()

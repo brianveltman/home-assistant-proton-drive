@@ -10,6 +10,7 @@ from homeassistant.util.hass_dict import HassKey
 DOMAIN: Final = "proton_drive"
 
 CONF_API_TOKEN: Final = "api_token"
+CONF_SESSION_ID: Final = "session_id"
 CONF_FOLDER: Final = "folder"
 CONF_ACCOUNT_ID: Final = "account_id"
 CONF_ACCOUNT_EMAIL: Final = "account_email"

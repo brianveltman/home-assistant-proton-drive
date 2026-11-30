@@ -1,69 +1,72 @@
 import type { Logger } from '@protontech/drive-sdk';
 
-import { AccountApiError, type Auth } from 'proton-drive-sdk-account';
+import { AccountApiError } from 'proton-drive-sdk-account';
 
 import { errorMessage } from '../errors';
-import type { AccountInfo, AccountService } from './account';
-import type { FileSessionCredentials } from './credentials';
+import type { AccountInfo } from './account';
+import type { AccountContext } from './accountContext';
+import type { StoredAccountInfo } from './credentials';
 import { SignInError, type SignInErrorCode } from './signInError';
 
 /** Proton's sign-in code is valid for ten minutes (see account module). */
 export const WEB_LOGIN_TIMEOUT_SECONDS = 10 * 60;
 const RETENTION_MS = 30 * 60 * 1000;
 
-export type WebLoginState =
+export type SignInState =
     | { status: 'pending'; signInUrl: string }
-    | { status: 'done'; account: AccountInfo }
+    | { status: 'done'; sessionId: string; account: AccountInfo | StoredAccountInfo }
     | { status: 'error'; code: SignInErrorCode; error: string };
 
-interface WebLoginEntry {
-    id: string;
+interface SignInEntry {
+    sessionId: string;
     controller: AbortController;
-    state: WebLoginState;
+    state: SignInState;
     startedAt: number;
 }
 
-export interface WebLoginDeps {
-    auth: Auth;
-    credentials: FileSessionCredentials;
-    account: AccountService;
-    logger: Logger;
-    onLoggedIn?: () => Promise<void> | void;
+/** What the sign-in manager needs from the bridge to place a finished session. */
+export interface SignInHost {
+    createPendingContext(sessionId: string): Promise<AccountContext>;
+    registerContext(context: AccountContext): void;
+    discardSession(sessionId: string): Promise<void>;
 }
 
 /**
- * Browser based sign-in ("session fork"): the bridge asks Proton for a sign-in
- * code, the user completes the login on account.proton.me (handling 2FA,
- * passkeys, SSO...) and the bridge polls until the session is handed over.
- * Only one sign-in attempt is active at a time.
+ * Browser based sign-in that produces a new bridge session. Each attempt is
+ * bound to a freshly generated session id; on success the account context is
+ * registered with the bridge, on failure its half-written files are discarded.
+ * Only one attempt runs at a time.
  */
-export class WebLoginManager {
-    private readonly entries = new Map<string, WebLoginEntry>();
+export class SignInManager {
+    private readonly entries = new Map<string, SignInEntry>();
 
-    constructor(private readonly deps: WebLoginDeps) {}
+    constructor(
+        private readonly host: SignInHost,
+        private readonly logger: Logger,
+    ) {}
 
     async start(): Promise<{ id: string; signInUrl: string; expiresInSeconds: number }> {
         this.cancelAll();
         this.prune();
 
-        if (this.deps.credentials.isLoggedIn()) {
-            this.deps.logger.info('Replacing existing Proton session');
-            await this.deps.credentials.signOut();
-        }
-
-        const id = crypto.randomUUID();
+        const sessionId = crypto.randomUUID();
         const controller = new AbortController();
-        const entry: WebLoginEntry = { id, controller, state: { status: 'pending', signInUrl: '' }, startedAt: Date.now() };
-        this.entries.set(id, entry);
+        const entry: SignInEntry = {
+            sessionId,
+            controller,
+            state: { status: 'pending', signInUrl: '' },
+            startedAt: Date.now(),
+        };
+        this.entries.set(sessionId, entry);
 
         const started = Promise.withResolvers<string>();
         void this.run(entry, started);
 
         const signInUrl = await started.promise;
-        return { id, signInUrl, expiresInSeconds: WEB_LOGIN_TIMEOUT_SECONDS };
+        return { id: sessionId, signInUrl, expiresInSeconds: WEB_LOGIN_TIMEOUT_SECONDS };
     }
 
-    getStatus(id: string): WebLoginState | undefined {
+    getStatus(id: string): SignInState | undefined {
         return this.entries.get(id)?.state;
     }
 
@@ -75,6 +78,7 @@ export class WebLoginManager {
         if (entry.state.status === 'pending') {
             entry.controller.abort(new SignInError('cancelled', 'Sign-in cancelled'));
             entry.state = { status: 'error', code: 'cancelled', error: 'Sign-in cancelled' };
+            void this.host.discardSession(entry.sessionId);
         }
         return true;
     }
@@ -85,30 +89,25 @@ export class WebLoginManager {
         }
     }
 
-    private async run(entry: WebLoginEntry, started: PromiseWithResolvers<string>): Promise<void> {
-        const { auth, account, logger } = this.deps;
+    private async run(entry: SignInEntry, started: PromiseWithResolvers<string>): Promise<void> {
         try {
-            await auth.authViaWeb((signInUrl) => {
+            const context = await this.host.createPendingContext(entry.sessionId);
+            const account = await context.signIn((signInUrl) => {
                 entry.state = { status: 'pending', signInUrl };
                 started.resolve(signInUrl);
             }, entry.controller.signal);
-
-            const info = await account.loadAccountInfo();
-            entry.state = { status: 'done', account: info };
-            await this.deps.onLoggedIn?.();
+            this.host.registerContext(context);
+            entry.state = { status: 'done', sessionId: entry.sessionId, account };
         } catch (error: unknown) {
             const mapped = toSignInError(error);
             if (entry.state.status === 'pending') {
                 entry.state = { status: 'error', code: mapped.code, error: mapped.message };
             }
             if (mapped.code !== 'cancelled') {
-                logger.warn(`Browser sign-in failed: ${mapped.message}`);
+                this.logger.warn(`Browser sign-in failed: ${mapped.message}`);
             }
             started.reject(mapped);
-            // Never keep a half-initialised session around.
-            if (this.deps.credentials.isLoggedIn() && entry.state.status === 'error') {
-                await this.deps.credentials.signOut();
-            }
+            await this.host.discardSession(entry.sessionId);
         }
     }
 

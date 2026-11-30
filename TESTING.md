@@ -121,6 +121,7 @@ docker run --rm -p 8099:8099 \
 Then, against `http://localhost:8099`:
 
 - `GET /api/v1/health` — no token required.
-- `POST /api/v1/session/sign-in` with header `Authorization: Bearer smoke-test-token-please-change` → open the returned `sign_in_url`, sign in, then poll `GET /api/v1/session/sign-in/<id>` until it reports `done`.
+- `POST /api/v1/sessions/sign-in` with header `Authorization: Bearer smoke-test-token-please-change` → open the returned `sign_in_url`, sign in, then poll `GET /api/v1/sessions/sign-in/<id>` until it reports `done` (the response then includes a `session_id`).
+- List files for that session with `GET /api/v1/sessions/<session_id>/files?path=Test`. Each session is one Proton account; sign in again for another.
 
 This is the quickest way to confirm Proton sign-in and the SDK in isolation, before involving Home Assistant.

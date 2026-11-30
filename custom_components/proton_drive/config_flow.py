@@ -1,4 +1,12 @@
-"""Config flow for the Proton Drive Backup integration."""
+"""Config flow for the Proton Drive Backup integration.
+
+Each config entry is one backup agent bound to a Proton session on the bridge. A
+session can be reused across several agents or signed in fresh per agent; the
+entry's own id is its stable identity (no unique_id is set), while the bound
+session id lives in the entry data and is replaced on re-authentication. A
+session is torn down on the bridge only once the last agent using it is gone, so
+no stale sessions linger.
+"""
 
 from __future__ import annotations
 
@@ -11,24 +19,26 @@ from urllib.parse import urlparse
 
 import voluptuous as vol
 
-from homeassistant.config_entries import (
-    SOURCE_REAUTH,
-    SOURCE_RECONFIGURE,
-    ConfigFlow,
-    ConfigFlowResult,
-)
-from homeassistant.const import CONF_URL
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
+from . import session_in_use
 from .api import (
     AccountInfo,
     BridgeAuthError,
     BridgeConnectionError,
     BridgeError,
     ProtonDriveBridgeClient,
-    SessionStatus,
+    SessionSummary,
     SignInAttempt,
 )
 from .const import (
@@ -36,6 +46,7 @@ from .const import (
     CONF_ACCOUNT_ID,
     CONF_API_TOKEN,
     CONF_FOLDER,
+    CONF_SESSION_ID,
     DEFAULT_FOLDER,
     DOMAIN,
     SIGN_IN_POLL_INTERVAL,
@@ -49,10 +60,13 @@ STEP_USER_SCHEMA = vol.Schema(
         vol.Required(CONF_API_TOKEN): str,
     }
 )
-STEP_FOLDER_SCHEMA = vol.Schema({vol.Required(CONF_FOLDER, default=DEFAULT_FOLDER): str})
 
 # Extra time granted on top of the validity of Proton's sign-in code.
 SIGN_IN_GRACE_SECONDS = 30
+
+# Field and sentinel for the "reuse a session or sign in fresh" choice.
+CONF_PICK_SESSION = "session"
+NEW_SESSION = "__new__"
 
 
 class SignInFailed(Exception):
@@ -93,11 +107,15 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
         """Initialize the flow."""
         self._url: str | None = None
         self._api_token: str | None = None
-        self._folder: str = DEFAULT_FOLDER
+        self._session_id: str | None = None
+        # A session this flow signed in fresh (not a reused one). Cleared once it
+        # is attached to an entry; used to tidy it up if the flow is abandoned.
+        self._created_session_id: str | None = None
         self._account: AccountInfo | None = None
-        self._existing_account: AccountInfo | None = None
+        self._name: str | None = None
+        self._folder: str = DEFAULT_FOLDER
         self._sign_in_attempt: SignInAttempt | None = None
-        self._sign_in_task: asyncio.Task[AccountInfo] | None = None
+        self._sign_in_task: asyncio.Task[tuple[str, AccountInfo]] | None = None
         self._sign_in_error: str | None = None
         self._discovery_name: str | None = None
 
@@ -105,27 +123,29 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
     # Helpers
     # ------------------------------------------------------------------
 
-    def _make_client(self, url: str, api_token: str) -> ProtonDriveBridgeClient:
+    def _make_client(
+        self, url: str, api_token: str, session_id: str | None = None
+    ) -> ProtonDriveBridgeClient:
         """Create a bridge client."""
-        return ProtonDriveBridgeClient(async_get_clientsession(self.hass), url, api_token)
+        return ProtonDriveBridgeClient(
+            async_get_clientsession(self.hass), url, api_token, session_id
+        )
 
     @property
     def _client(self) -> ProtonDriveBridgeClient:
-        """Return a client for the bridge chosen in this flow."""
+        """Return a client for bridge-global operations (health, sign-in)."""
         assert self._url is not None and self._api_token is not None
         return self._make_client(self._url, self._api_token)
 
     async def _async_validate_bridge(
         self, url: str, api_token: str
-    ) -> tuple[dict[str, str], dict[str, str], SessionStatus | None]:
+    ) -> tuple[dict[str, str], dict[str, str]]:
         """Check that the bridge is reachable and accepts the API token."""
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {}
-        status: SessionStatus | None = None
         client = self._make_client(url, api_token)
         try:
             await client.async_health()
-            status = await client.async_session_status()
         except BridgeAuthError:
             errors[CONF_API_TOKEN] = "invalid_api_token"
         except BridgeConnectionError:
@@ -136,51 +156,72 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected error while validating the bridge")
             errors["base"] = "unknown"
-        return errors, placeholders, status
+        return errors, placeholders
 
-    async def _async_after_bridge(self, status: SessionStatus) -> ConfigFlowResult:
-        """Continue once the bridge connection is validated."""
-        self._existing_account = status.account if status.signed_in else None
-        if self._existing_account is not None:
-            return await self.async_step_account()
-        return await self.async_step_sign_in()
+    async def _async_sign_out_session(self, session_id: str) -> None:
+        """Best-effort sign-out of a now-replaced session on the bridge."""
+        assert self._url is not None and self._api_token is not None
+        try:
+            await self._make_client(self._url, self._api_token, session_id).async_sign_out()
+        except BridgeError as err:
+            _LOGGER.debug("Could not sign out replaced session %s: %s", session_id, err)
 
     async def _async_after_sign_in(self) -> ConfigFlowResult:
-        """Continue once a Proton account is available."""
-        if self.source in (SOURCE_REAUTH, SOURCE_RECONFIGURE):
+        """Continue once a new session and its account are available."""
+        assert self._account is not None
+        if self.source == SOURCE_REAUTH:
+            entry = self._get_reauth_entry()
+            if self._account.uid != entry.data.get(CONF_ACCOUNT_ID):
+                if self._session_id is not None:
+                    await self._async_sign_out_session(self._session_id)
+                self._created_session_id = None
+                return self.async_abort(
+                    reason="wrong_account", description_placeholders={"email": self._account.email}
+                )
             return await self._async_finish()
-        return await self.async_step_folder()
+        return await self.async_step_details()
 
     async def _async_finish(self) -> ConfigFlowResult:
-        """Create or update the config entry."""
+        """Create a new entry, or update the one being re-authenticated."""
         assert self._account is not None
         assert self._url is not None and self._api_token is not None
-        data = {
-            CONF_URL: self._url,
-            CONF_API_TOKEN: self._api_token,
-            CONF_FOLDER: self._folder,
-            CONF_ACCOUNT_ID: self._account.uid,
-            CONF_ACCOUNT_EMAIL: self._account.email,
-        }
-        await self.async_set_unique_id(self._account.uid)
-        placeholders = {"email": self._account.email}
+        assert self._session_id is not None
 
         if self.source == SOURCE_REAUTH:
-            self._abort_if_unique_id_mismatch(
-                reason="wrong_account", description_placeholders=placeholders
-            )
-            return self.async_update_reload_and_abort(self._get_reauth_entry(), data=data)
+            entry = self._get_reauth_entry()
+            old_session = entry.data.get(CONF_SESSION_ID)
+            data = {
+                **entry.data,
+                CONF_URL: self._url,
+                CONF_API_TOKEN: self._api_token,
+                CONF_SESSION_ID: self._session_id,
+                CONF_ACCOUNT_ID: self._account.uid,
+                CONF_ACCOUNT_EMAIL: self._account.email,
+            }
+            result = self.async_update_reload_and_abort(entry, data=data)
+            # The entry now points at the new session; sign the old one out only
+            # if no other agent still shares it.
+            self._created_session_id = None
+            if (
+                old_session
+                and old_session != self._session_id
+                and not session_in_use(self.hass, old_session, exclude_entry_id=entry.entry_id)
+            ):
+                await self._async_sign_out_session(old_session)
+            return result
 
-        if self.source == SOURCE_RECONFIGURE:
-            self._abort_if_unique_id_mismatch(
-                reason="wrong_account", description_placeholders=placeholders
-            )
-            return self.async_update_reload_and_abort(
-                self._get_reconfigure_entry(), data=data, title=self._account.email
-            )
-
-        self._abort_if_unique_id_configured()
-        return self.async_create_entry(title=self._account.email, data=data)
+        self._created_session_id = None
+        return self.async_create_entry(
+            title=self._name or self._account.email,
+            data={
+                CONF_URL: self._url,
+                CONF_API_TOKEN: self._api_token,
+                CONF_SESSION_ID: self._session_id,
+                CONF_FOLDER: self._folder,
+                CONF_ACCOUNT_ID: self._account.uid,
+                CONF_ACCOUNT_EMAIL: self._account.email,
+            },
+        )
 
     # ------------------------------------------------------------------
     # User flow
@@ -189,7 +230,7 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the bridge address and token."""
+        """Ask for the bridge address and token, then choose or sign in a session."""
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {}
         if user_input is not None:
@@ -198,13 +239,12 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
             except InvalidUrl:
                 errors[CONF_URL] = "invalid_url"
             else:
-                self._async_abort_entries_match({CONF_URL: url})
                 api_token = user_input[CONF_API_TOKEN].strip()
-                errors, placeholders, status = await self._async_validate_bridge(url, api_token)
-                if not errors and status is not None:
+                errors, placeholders = await self._async_validate_bridge(url, api_token)
+                if not errors:
                     self._url = url
                     self._api_token = api_token
-                    return await self._async_after_bridge(status)
+                    return await self.async_step_pick_session()
 
         return self.async_show_form(
             step_id="user",
@@ -213,28 +253,90 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders=placeholders,
         )
 
-    async def async_step_account(
+    async def async_step_pick_session(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Let the user keep the account the bridge is signed in with."""
-        assert self._existing_account is not None
-        return self.async_show_menu(
-            step_id="account",
-            menu_options=["keep_account", "sign_in"],
-            description_placeholders={"email": self._existing_account.email},
+        """Reuse a Proton session already on the bridge, or sign in a new one.
+
+        A session can back several agents, so a signed-in account can be shared
+        instead of signing in again. With no reusable session we go straight to a
+        browser sign-in.
+        """
+        try:
+            sessions = await self._client.async_list_sessions()
+        except BridgeError as err:
+            _LOGGER.debug("Could not list bridge sessions, signing in fresh: %s", err)
+            return await self.async_step_sign_in()
+
+        reusable: dict[str, SessionSummary] = {
+            session.session_id: session for session in sessions if session.account is not None
+        }
+        if not reusable:
+            return await self.async_step_sign_in()
+
+        if user_input is not None:
+            choice = user_input[CONF_PICK_SESSION]
+            summary = reusable.get(choice)
+            if summary is None or summary.account is None:
+                # "Sign in to a new account", or a session that vanished meanwhile.
+                return await self.async_step_sign_in()
+            self._session_id = summary.session_id
+            self._account = summary.account
+            return await self.async_step_details()
+
+        options = [
+            SelectOptionDict(value=session_id, label=summary.account.email)
+            for session_id, summary in reusable.items()
+            if summary.account is not None
+        ]
+        options.append(
+            SelectOptionDict(value=NEW_SESSION, label="Sign in to a new Proton account")
+        )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PICK_SESSION, default=NEW_SESSION): SelectSelector(
+                    SelectSelectorConfig(options=options, mode=SelectSelectorMode.LIST)
+                )
+            }
+        )
+        return self.async_show_form(step_id="pick_session", data_schema=schema)
+
+    async def async_step_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a name for this agent and the Proton Drive folder."""
+        assert self._account is not None
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            self._name = user_input[CONF_NAME].strip() or self._account.email
+            try:
+                self._folder = normalize_folder(user_input[CONF_FOLDER])
+            except ValueError:
+                errors[CONF_FOLDER] = "invalid_folder"
+            else:
+                return await self._async_finish()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME, default=self._account.email): str,
+                vol.Required(CONF_FOLDER, default=DEFAULT_FOLDER): str,
+            }
+        )
+        return self.async_show_form(
+            step_id="details",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+            description_placeholders={"email": self._account.email},
         )
 
-    async def async_step_keep_account(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Use the account the bridge is already signed in with."""
-        self._account = self._existing_account
-        return await self._async_after_sign_in()
+    # ------------------------------------------------------------------
+    # Browser sign-in
+    # ------------------------------------------------------------------
 
     async def async_step_sign_in(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Sign in to Proton in the browser and wait for completion."""
+        """Sign in to Proton in the browser and wait for a new session."""
         if self._sign_in_task is None:
             self._sign_in_error = None
             try:
@@ -258,7 +360,8 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
 
         task, self._sign_in_task = self._sign_in_task, None
         try:
-            self._account = task.result()
+            self._session_id, self._account = task.result()
+            self._created_session_id = self._session_id
         except SignInFailed as err:
             self._sign_in_error = str(err)
             return self.async_show_progress_done(next_step_id="sign_in_failed")
@@ -286,8 +389,8 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"error": self._sign_in_error or "unknown"},
         )
 
-    async def _async_wait_for_sign_in(self, attempt: SignInAttempt) -> AccountInfo:
-        """Poll the bridge until Proton handed over the session."""
+    async def _async_wait_for_sign_in(self, attempt: SignInAttempt) -> tuple[str, AccountInfo]:
+        """Poll the bridge until Proton handed over the new session."""
         client = self._client
         deadline = monotonic() + attempt.expires_in + SIGN_IN_GRACE_SECONDS
         while monotonic() < deadline:
@@ -295,42 +398,19 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
                 status = await client.async_sign_in_status(attempt.id)
             except BridgeError as err:
                 raise SignInFailed(str(err)) from err
-            if status.status == "done" and status.account is not None:
-                return status.account
+            if status.status == "done" and status.account is not None and status.session_id:
+                return status.session_id, status.account
             if status.status == "error":
                 raise SignInFailed(status.error or status.code or "unknown")
             await asyncio.sleep(SIGN_IN_POLL_INTERVAL)
         raise SignInFailed("timeout")
-
-    async def async_step_folder(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Ask for the Proton Drive folder."""
-        assert self._account is not None
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            try:
-                self._folder = normalize_folder(user_input[CONF_FOLDER])
-            except ValueError:
-                errors[CONF_FOLDER] = "invalid_folder"
-            else:
-                return await self._async_finish()
-
-        return self.async_show_form(
-            step_id="folder",
-            data_schema=self.add_suggested_values_to_schema(
-                STEP_FOLDER_SCHEMA, user_input or {CONF_FOLDER: self._folder}
-            ),
-            errors=errors,
-            description_placeholders={"email": self._account.email},
-        )
 
     # ------------------------------------------------------------------
     # Supervisor discovery
     # ------------------------------------------------------------------
 
     async def async_step_hassio(self, discovery_info: HassioServiceInfo) -> ConfigFlowResult:
-        """Handle discovery of the bridge add-on."""
+        """Handle discovery of the bridge app (sets up the first agent)."""
         config = discovery_info.config
         try:
             url = normalize_url(str(config.get("url") or f"http://{config['host']}:{config['port']}"))
@@ -338,20 +418,24 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
         except (KeyError, InvalidUrl):
             return self.async_abort(reason="discovery_invalid")
 
-        for entry in self._async_current_entries(include_ignore=False):
-            if entry.data.get(CONF_URL) != url:
-                continue
-            if entry.data.get(CONF_API_TOKEN) != api_token:
-                # The add-on token changed; keep the entry working.
-                self.hass.config_entries.async_update_entry(
-                    entry, data={**entry.data, CONF_API_TOKEN: api_token}
-                )
-                self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        existing = [
+            entry
+            for entry in self._async_current_entries(include_ignore=False)
+            if entry.data.get(CONF_URL) == url
+        ]
+        if existing:
+            # The bridge is already set up; keep tokens in sync and add more
+            # accounts manually. Avoids auto-creating duplicates on restart.
+            for entry in existing:
+                if entry.data.get(CONF_API_TOKEN) != api_token:
+                    self.hass.config_entries.async_update_entry(
+                        entry, data={**entry.data, CONF_API_TOKEN: api_token}
+                    )
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
             return self.async_abort(reason="already_configured")
 
-        # Temporary unique ID to de-duplicate discovery flows for one bridge;
-        # replaced by the Proton account ID when the flow finishes.
-        await self.async_set_unique_id(url, raise_on_progress=True)
+        # Collapse concurrent discovery flows for the same bridge.
+        await self.async_set_unique_id(f"bridge:{url}", raise_on_progress=True)
         self._url = url
         self._api_token = api_token
         self._discovery_name = discovery_info.name
@@ -366,12 +450,12 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         placeholders = {"addon": self._discovery_name or "Proton Drive Bridge"}
         if user_input is not None:
-            errors, error_placeholders, status = await self._async_validate_bridge(
+            errors, error_placeholders = await self._async_validate_bridge(
                 self._url, self._api_token
             )
             placeholders |= error_placeholders
-            if not errors and status is not None:
-                return await self._async_after_bridge(status)
+            if not errors:
+                return await self.async_step_pick_session()
 
         return self.async_show_form(
             step_id="hassio_confirm", errors=errors, description_placeholders=placeholders
@@ -382,16 +466,15 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
     # ------------------------------------------------------------------
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
-        """Handle re-authentication."""
+        """Handle re-authentication of an agent whose session expired."""
         self._url = entry_data[CONF_URL]
         self._api_token = entry_data[CONF_API_TOKEN]
-        self._folder = entry_data.get(CONF_FOLDER, DEFAULT_FOLDER)
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Confirm the bridge details and sign in again if needed."""
+        """Confirm the bridge details and sign in again for the same account."""
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         placeholders = {"email": entry.data.get(CONF_ACCOUNT_EMAIL, entry.title)}
@@ -402,20 +485,11 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors[CONF_URL] = "invalid_url"
             else:
                 api_token = user_input[CONF_API_TOKEN].strip()
-                errors, error_placeholders, status = await self._async_validate_bridge(
-                    url, api_token
-                )
+                errors, error_placeholders = await self._async_validate_bridge(url, api_token)
                 placeholders |= error_placeholders
-                if not errors and status is not None:
+                if not errors:
                     self._url = url
                     self._api_token = api_token
-                    if (
-                        status.signed_in
-                        and status.account is not None
-                        and status.account.uid == entry.unique_id
-                    ):
-                        self._account = status.account
-                        return await self._async_finish()
                     return await self.async_step_sign_in()
 
         schema = vol.Schema(
@@ -432,13 +506,13 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     # ------------------------------------------------------------------
-    # Reconfiguration
+    # Reconfiguration (name, folder, bridge address) without re-signing in
     # ------------------------------------------------------------------
 
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Change the bridge address, token or folder."""
+        """Change the agent name, folder, or bridge address."""
         entry = self._get_reconfigure_entry()
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {}
@@ -453,18 +527,25 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors[CONF_FOLDER] = "invalid_folder"
             if not errors:
                 api_token = user_input[CONF_API_TOKEN].strip()
-                errors, placeholders, status = await self._async_validate_bridge(url, api_token)
-                if not errors and status is not None:
-                    self._url = url
-                    self._api_token = api_token
-                    self._folder = folder
-                    if status.signed_in and status.account is not None:
-                        self._account = status.account
-                        return await self._async_finish()
-                    return await self.async_step_sign_in()
+                name = user_input[CONF_NAME].strip() or entry.data.get(
+                    CONF_ACCOUNT_EMAIL, entry.title
+                )
+                errors, placeholders = await self._async_validate_bridge(url, api_token)
+                if not errors:
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        title=name,
+                        data={
+                            **entry.data,
+                            CONF_URL: url,
+                            CONF_API_TOKEN: api_token,
+                            CONF_FOLDER: folder,
+                        },
+                    )
 
         schema = vol.Schema(
             {
+                vol.Required(CONF_NAME, default=entry.title): str,
                 vol.Required(CONF_URL, default=entry.data[CONF_URL]): str,
                 vol.Required(CONF_API_TOKEN, default=entry.data[CONF_API_TOKEN]): str,
                 vol.Required(CONF_FOLDER, default=entry.data.get(CONF_FOLDER, DEFAULT_FOLDER)): str,
@@ -483,15 +564,16 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @callback
     def async_remove(self) -> None:
-        """Cancel a pending sign-in when the flow is abandoned."""
+        """Clean up a pending or orphaned sign-in when the flow ends."""
         if self._sign_in_task is not None and not self._sign_in_task.done():
             self._sign_in_task.cancel()
-        if (
-            self._sign_in_attempt is not None
-            and self._account is None
-            and self._url is not None
-            and self._api_token is not None
-        ):
+        if self._created_session_id is not None:
+            # A fresh session was signed in but never attached to an entry.
+            self.hass.async_create_task(
+                self._async_discard_created_session(self._created_session_id)
+            )
+        elif self._sign_in_attempt is not None and self._session_id is None:
+            # The sign-in never completed; cancel it (discards its pending session).
             self.hass.async_create_task(self._async_cancel_sign_in(self._sign_in_attempt.id))
 
     async def _async_cancel_sign_in(self, attempt_id: str) -> None:
@@ -500,3 +582,9 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
             await self._client.async_cancel_sign_in(attempt_id)
         except BridgeError as err:
             _LOGGER.debug("Could not cancel the Proton sign-in: %s", err)
+
+    async def _async_discard_created_session(self, session_id: str) -> None:
+        """Delete a fresh session that no entry ended up using (never a reused one)."""
+        if session_in_use(self.hass, session_id):
+            return
+        await self._async_sign_out_session(session_id)

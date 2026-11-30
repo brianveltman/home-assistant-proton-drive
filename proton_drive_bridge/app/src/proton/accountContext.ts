@@ -1,5 +1,4 @@
 import { CryptoProxy } from '@protontech/crypto';
-import { Api as CryptoApi } from '@protontech/crypto/proxy/endpoint/api.ts';
 import { computeKeyPassword, generateKeySalt, getRandomSrpVerifier, getSrp } from '@protontech/crypto/srp';
 import {
     type CachedCryptoMaterial,
@@ -11,51 +10,30 @@ import {
     VERSION as SDK_VERSION,
 } from '@protontech/drive-sdk';
 
-import {
-    type AccountApi,
-    type Addresses,
-    ApiClient,
-    type Auth,
-    initAccount,
-    type Srp,
-} from 'proton-drive-sdk-account';
+import { type AccountApi, type Addresses, ApiClient, type Auth, initAccount, type Srp } from 'proton-drive-sdk-account';
 
 import { type BridgeConfig, PROTON_AUTH_CLIENT_ID } from '../config';
 import { errorMessage, NotLoggedInError } from '../errors';
 import type { ConsoleTelemetry } from '../logger';
-import { AccountService } from './account';
+import { type AccountInfo, AccountService } from './account';
 import { DriveAccountAdapter } from './accountAdapter';
-import { getOrCreateClientUid } from './clientUid';
-import { FileSessionCredentials } from './credentials';
+import { FileSessionCredentials, sessionFileName, type StoredAccountInfo } from './credentials';
 import { createSdkRequirementsHook, createServerTimeHook } from './hooks';
 import { DriveHttpClient } from './httpClient';
-import { WebLoginManager } from './webLogin';
 
 export { SDK_VERSION };
 
-let cryptoInitialised = false;
-
 /**
- * The crypto library keeps its endpoint in module state; it must be
- * initialised exactly once per process before any key operation.
+ * One Proton session: credentials, account module and a Drive SDK client.
+ * Several of these live side by side in the bridge, one per signed-in session
+ * (keyed by a bridge-generated session id). Crypto is initialised once at the
+ * bridge level before any context is created.
  */
-function initCrypto(): void {
-    if (cryptoInitialised) {
-        return;
-    }
-    CryptoApi.init({});
-    CryptoProxy.setEndpoint(new CryptoApi(), (endpoint) => endpoint.clearKeyStore());
-    cryptoInitialised = true;
-}
-
-/**
- * Wires the account module, crypto, caches and the Proton Drive SDK together
- * for one Proton session (the official CLI's `init.ts` is the reference).
- */
-export class DriveContext {
+export class AccountContext {
     private sdkInstance?: ProtonDriveClient;
 
     private constructor(
+        readonly sessionId: string,
         readonly config: BridgeConfig,
         private readonly telemetry: ConsoleTelemetry,
         readonly logger: Logger,
@@ -66,23 +44,29 @@ export class DriveContext {
         readonly auth: Auth,
         readonly srp: Srp,
         readonly account: AccountService,
-        readonly webLogin: WebLoginManager,
         private readonly clientUid: string,
     ) {}
 
-    static async create(config: BridgeConfig, telemetry: ConsoleTelemetry): Promise<DriveContext> {
-        initCrypto();
-        const logger = telemetry.getLogger('bridge');
+    static async create(
+        sessionId: string,
+        config: BridgeConfig,
+        telemetry: ConsoleTelemetry,
+        clientUid: string,
+    ): Promise<AccountContext> {
+        const logger = telemetry.getLogger(`session:${sessionId.slice(0, 8)}`);
+        const credentials = new FileSessionCredentials(
+            config.dataDir,
+            telemetry.getLogger('session'),
+            sessionFileName(sessionId),
+        );
+        await credentials.load();
 
-        const credentials = new FileSessionCredentials(config.dataDir, telemetry.getLogger('session'));
         const apiClient = new ApiClient({
             baseUrl: config.protonBaseUrl,
             appVersion: config.appVersion,
             credentials,
             logger: telemetry.getLogger('api'),
-            headers: {
-                'x-pm-drive-sdk-version': `js@${SDK_VERSION}`,
-            },
+            headers: { 'x-pm-drive-sdk-version': `js@${SDK_VERSION}` },
             afterResponseHooks: [createServerTimeHook(), createSdkRequirementsHook(SDK_VERSION, logger)],
         });
 
@@ -91,27 +75,14 @@ export class DriveContext {
             apiClient,
             credentials,
             cryptoProxy: CryptoProxy,
-            // Inject the SRP primitives so the account module shares the
-            // crypto endpoint initialised above (see SrpApiInterface).
             srpApi: { computeKeyPassword, generateKeySalt, getRandomSrpVerifier, getSrp },
             logger: telemetry.getLogger('account'),
             accountUrl: config.protonAccountUrl,
         });
 
-        const clientUid = await getOrCreateClientUid(config.dataDir, logger);
         const account = new AccountService(accountApi, addresses, credentials, logger);
-
-        let context: DriveContext | undefined;
-        const onLoggedIn = () => context?.resetSdk();
-        const webLogin = new WebLoginManager({
-            auth,
-            credentials,
-            account,
-            logger: telemetry.getLogger('login'),
-            onLoggedIn,
-        });
-
-        context = new DriveContext(
+        return new AccountContext(
+            sessionId,
             config,
             telemetry,
             logger,
@@ -122,10 +93,8 @@ export class DriveContext {
             auth,
             srp,
             account,
-            webLogin,
             clientUid,
         );
-        return context;
     }
 
     isLoggedIn(): boolean {
@@ -138,20 +107,39 @@ export class DriveContext {
         }
     }
 
-    /** The Drive SDK client for the current session, created lazily. */
+    cachedAccount(): StoredAccountInfo | undefined {
+        return this.credentials.getAccountInfo();
+    }
+
+    /** The account identity; re-fetched from Proton when `verify` is set. */
+    async accountInfo(verify = false): Promise<StoredAccountInfo | AccountInfo> {
+        const cached = this.account.getCachedAccountInfo();
+        if (!verify && cached) {
+            return cached;
+        }
+        return this.account.loadAccountInfo();
+    }
+
+    /** Runs the browser sign-in for this (empty) context and loads the account. */
+    async signIn(onSignInUrl: (url: string) => void, signal: AbortSignal): Promise<AccountInfo> {
+        await this.auth.authViaWeb(onSignInUrl, signal);
+        const info = await this.account.loadAccountInfo();
+        this.resetSdk();
+        return info;
+    }
+
     get sdk(): ProtonDriveClient {
         this.assertLoggedIn();
         this.sdkInstance ??= this.createSdk();
         return this.sdkInstance;
     }
 
-    /** Drops the SDK instance and its in-memory caches (after login/logout). */
     resetSdk(): void {
         this.sdkInstance = undefined;
     }
 
-    async logout(): Promise<void> {
-        this.webLogin.cancelAll();
+    /** Revokes the Proton session and deletes the stored credentials. */
+    async signOutAndDelete(): Promise<void> {
         if (this.credentials.uid && this.credentials.accessToken) {
             try {
                 await this.apiClient.authenticatedRequest.delete(`${this.apiClient.baseUrlWithProtocol}/core/v4/auth`, {
@@ -174,14 +162,9 @@ export class DriveContext {
             account: new DriveAccountAdapter(this.addresses),
             openPGPCryptoModule: new OpenPGPCryptoWithCryptoProxy(CryptoProxy),
             srpModule: this.srp,
-            config: {
-                baseUrl: this.config.protonBaseUrl,
-                clientUid: this.clientUid,
-            },
+            config: { baseUrl: this.config.protonBaseUrl, clientUid: this.clientUid },
             telemetry: this.telemetry,
-            featureFlagProvider: {
-                isEnabled: async (flag) => flag === FeatureFlags.DriveSmallFileUpload,
-            },
+            featureFlagProvider: { isEnabled: async (flag) => flag === FeatureFlags.DriveSmallFileUpload },
         });
     }
 }

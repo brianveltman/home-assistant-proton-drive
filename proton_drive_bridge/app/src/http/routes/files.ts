@@ -1,6 +1,6 @@
-import type { FileStore, StoredFile } from '../../drive/files';
+import type { StoredFile } from '../../drive/files';
 import { bytesToStream } from '../../drive/streams';
-import type { DriveContext } from '../../proton/drive';
+import type { BridgeContext } from '../../proton/bridgeContext';
 import { attachmentDisposition, nameParam, optionalContentLength, optionalIntParam, pathParam } from '../params';
 import { jsonResponse, noContent } from '../respond';
 import type { Router } from '../router';
@@ -12,12 +12,14 @@ function storedFileJson(file: StoredFile): Record<string, unknown> {
     return { name: file.name, uid: file.uid, size: file.size ?? null };
 }
 
-export function registerFileRoutes(router: Router, prefix: string, context: DriveContext, store: FileStore): void {
-    router.add('GET', `${prefix}/files`, async ({ url }) => {
-        const path = pathParam(url);
-        context.assertLoggedIn();
+export function registerFileRoutes(router: Router, prefix: string, bridge: BridgeContext): void {
+    const base = `${prefix}/sessions/:sessionId/files`;
+
+    router.add('GET', base, async ({ url, params }) => {
+        const store = bridge.getFileStore(params.sessionId);
+        const folderPath = pathParam(url);
         const inlineMaxBytes = optionalIntParam(url, 'inline_max_bytes');
-        const entries = await store.list(path, { inlineMaxBytes });
+        const entries = await store.list(folderPath, { inlineMaxBytes });
         return jsonResponse({
             entries: entries.map((entry) => ({
                 name: entry.name,
@@ -30,21 +32,21 @@ export function registerFileRoutes(router: Router, prefix: string, context: Driv
         });
     });
 
-    router.add('POST', `${prefix}/files/folder`, async ({ url }) => {
-        const path = pathParam(url);
-        context.assertLoggedIn();
-        const folder = await store.ensureFolder(path);
-        return jsonResponse({ folder: { path, uid: folder.uid } }, 201);
+    router.add('POST', `${base}/folder`, async ({ url, params }) => {
+        const store = bridge.getFileStore(params.sessionId);
+        const folderPath = pathParam(url);
+        const folder = await store.ensureFolder(folderPath);
+        return jsonResponse({ folder: { path: folderPath, uid: folder.uid } }, 201);
     });
 
-    router.add('PUT', `${prefix}/files`, async ({ request, url }) => {
-        const path = pathParam(url);
+    router.add('PUT', base, async ({ request, url, params }) => {
+        const store = bridge.getFileStore(params.sessionId);
+        const folderPath = pathParam(url);
         const name = nameParam(url);
-        context.assertLoggedIn();
         const size = optionalContentLength(request);
         const mediaType = request.headers.get('content-type') ?? undefined;
         const modificationTime = parseModified(request.headers.get(HEADER_MODIFIED_TIME));
-        const stored = await store.upload(path, {
+        const stored = await store.upload(folderPath, {
             name,
             size,
             mediaType,
@@ -54,11 +56,11 @@ export function registerFileRoutes(router: Router, prefix: string, context: Driv
         return jsonResponse({ file: storedFileJson(stored) }, 201);
     });
 
-    router.add('GET', `${prefix}/files/content`, async ({ url }) => {
-        const path = pathParam(url);
+    router.add('GET', `${base}/content`, async ({ url, params }) => {
+        const store = bridge.getFileStore(params.sessionId);
+        const folderPath = pathParam(url);
         const name = nameParam(url);
-        context.assertLoggedIn();
-        const download = await store.openDownload(path, name);
+        const download = await store.openDownload(folderPath, name);
         // Fails here (with a proper status) if the download breaks before any data.
         await download.started;
         const headers = new Headers({
@@ -72,11 +74,11 @@ export function registerFileRoutes(router: Router, prefix: string, context: Driv
         return new Response(download.stream, { status: 200, headers });
     });
 
-    router.add('DELETE', `${prefix}/files`, async ({ url }) => {
-        const path = pathParam(url);
+    router.add('DELETE', base, async ({ url, params }) => {
+        const store = bridge.getFileStore(params.sessionId);
+        const folderPath = pathParam(url);
         const name = nameParam(url);
-        context.assertLoggedIn();
-        await store.delete(path, name);
+        await store.delete(folderPath, name);
         return noContent();
     });
 }

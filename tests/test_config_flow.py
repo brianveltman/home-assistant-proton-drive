@@ -9,15 +9,17 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.proton_drive.config_flow import CONF_PICK_SESSION, NEW_SESSION
 from custom_components.proton_drive.const import (
     CONF_ACCOUNT_EMAIL,
     CONF_ACCOUNT_ID,
     CONF_API_TOKEN,
     CONF_FOLDER,
+    CONF_SESSION_ID,
     DOMAIN,
 )
 from homeassistant import config_entries
-from homeassistant.const import CONF_URL
+from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
@@ -29,9 +31,10 @@ from .conftest import (
     API,
     API_TOKEN,
     BRIDGE_URL,
-    FOLDER,
     OTHER_ACCOUNT,
+    SESSION_ID,
     SIGN_IN_ATTEMPT,
+    SIGN_IN_SESSION_ID,
     bridge_error,
 )
 
@@ -42,11 +45,22 @@ def _mock_health(aioclient_mock: AiohttpClientMocker) -> None:
     aioclient_mock.get(f"{API}/health", json={"status": "ok", "version": "0.1.0"})
 
 
-def _mock_sign_in(aioclient_mock: AiohttpClientMocker, account: dict | None = ACCOUNT) -> None:
-    aioclient_mock.post(f"{API}/session/sign-in", status=201, json=SIGN_IN_ATTEMPT)
+def _mock_sessions(
+    aioclient_mock: AiohttpClientMocker, sessions: list[dict] | None = None
+) -> None:
+    """Mock the bridge's list of existing sessions (empty by default)."""
+    aioclient_mock.get(f"{API}/sessions", json={"sessions": sessions or []})
+
+
+def _mock_sign_in(
+    aioclient_mock: AiohttpClientMocker,
+    account: dict | None = ACCOUNT,
+    session_id: str = SIGN_IN_SESSION_ID,
+) -> None:
+    aioclient_mock.post(f"{API}/sessions/sign-in", status=201, json=SIGN_IN_ATTEMPT)
     aioclient_mock.get(
-        f"{API}/session/sign-in/{SIGN_IN_ATTEMPT['id']}",
-        json={"status": "done", "account": account},
+        f"{API}/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}",
+        json={"status": "done", "session_id": session_id, "account": account},
     )
 
 
@@ -58,7 +72,7 @@ async def _finish_sign_in(hass: HomeAssistant, result: dict) -> dict:
     assert result["description_placeholders"] == {"url": SIGN_IN_ATTEMPT["sign_in_url"]}
 
     # The sign-in task resolves while idle; the next configure returns the
-    # following step (folder form, or an abort).
+    # following step (details form, or an abort).
     await hass.async_block_till_done()
     return await hass.config_entries.flow.async_configure(result["flow_id"])
 
@@ -68,7 +82,7 @@ async def test_user_flow_with_browser_sign_in(
 ) -> None:
     """Test the full manual flow with a browser sign-in."""
     _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": False, "account": None})
+    _mock_sessions(aioclient_mock)
     _mock_sign_in(aioclient_mock)
 
     result = await hass.config_entries.flow.async_init(
@@ -82,23 +96,47 @@ async def test_user_flow_with_browser_sign_in(
     )
     result = await _finish_sign_in(hass, result)
     assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "folder"
+    assert result["step_id"] == "details"
     assert result["description_placeholders"] == {"email": ACCOUNT_EMAIL}
 
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_FOLDER: " Backups / Home Assistant "}
+        result["flow_id"],
+        {CONF_NAME: "My backups", CONF_FOLDER: " Backups / Home Assistant "},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["title"] == ACCOUNT_EMAIL
+    assert result["title"] == "My backups"
     assert result["data"] == {
         CONF_URL: BRIDGE_URL,
         CONF_API_TOKEN: API_TOKEN,
+        CONF_SESSION_ID: SIGN_IN_SESSION_ID,
         CONF_FOLDER: "Backups/Home Assistant",
         CONF_ACCOUNT_ID: ACCOUNT_UID,
         CONF_ACCOUNT_EMAIL: ACCOUNT_EMAIL,
     }
-    assert result["result"].unique_id == ACCOUNT_UID
+    assert result["result"].unique_id is None
     assert len(mock_setup_entry.mock_calls) == 1
+
+
+async def test_user_flow_default_name_is_email(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test the agent name defaults to the account email when left blank."""
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock)
+    _mock_sign_in(aioclient_mock)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+    )
+    result = await _finish_sign_in(hass, result)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: "   ", CONF_FOLDER: "Backups"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == ACCOUNT_EMAIL
 
 
 async def test_user_flow_invalid_url(hass: HomeAssistant) -> None:
@@ -130,22 +168,20 @@ async def test_user_flow_cannot_connect(
 
     aioclient_mock.clear_requests()
     _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": True, "account": ACCOUNT})
+    _mock_sessions(aioclient_mock)
+    _mock_sign_in(aioclient_mock)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
     )
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "account"
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    assert result["step_id"] == "sign_in"
 
 
 async def test_user_flow_invalid_token(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a rejected API token."""
-    _mock_health(aioclient_mock)
-    aioclient_mock.get(
-        f"{API}/session", status=403, json=bridge_error("invalid_api_token", "bad token")
-    )
+    aioclient_mock.get(f"{API}/health", status=403, json=bridge_error("invalid_api_token", "bad"))
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -161,8 +197,7 @@ async def test_user_flow_bridge_error(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a generic bridge error is shown with its message."""
-    _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", status=502, json=bridge_error("proton_api_error", "boom"))
+    aioclient_mock.get(f"{API}/health", status=502, json=bridge_error("proton_api_error", "boom"))
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
@@ -175,67 +210,15 @@ async def test_user_flow_bridge_error(
     assert result["description_placeholders"] == {"error": "boom"}
 
 
-async def test_user_flow_keep_existing_account(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test using the account the bridge is already signed in with."""
-    _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": True, "account": ACCOUNT})
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
-    )
-    assert result["type"] is FlowResultType.MENU
-    assert result["step_id"] == "account"
-    assert result["menu_options"] == ["keep_account", "sign_in"]
-    assert result["description_placeholders"] == {"email": ACCOUNT_EMAIL}
-
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "keep_account"}
-    )
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "folder"
-
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_FOLDER] == FOLDER
-    assert result["result"].unique_id == ACCOUNT_UID
-
-
-async def test_user_flow_sign_in_with_other_account(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
-) -> None:
-    """Test choosing to sign in again although the bridge is signed in."""
-    _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": True, "account": OTHER_ACCOUNT})
-    _mock_sign_in(aioclient_mock)
-
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "sign_in"}
-    )
-    result = await _finish_sign_in(hass, result)
-    assert result["step_id"] == "folder"
-    assert result["description_placeholders"] == {"email": ACCOUNT_EMAIL}
-
-
 async def test_user_flow_sign_in_failed_then_retry(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
 ) -> None:
     """Test a failed sign-in can be retried."""
     _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": False, "account": None})
-    aioclient_mock.post(f"{API}/session/sign-in", status=201, json=SIGN_IN_ATTEMPT)
+    _mock_sessions(aioclient_mock)
+    aioclient_mock.post(f"{API}/sessions/sign-in", status=201, json=SIGN_IN_ATTEMPT)
     aioclient_mock.get(
-        f"{API}/session/sign-in/{SIGN_IN_ATTEMPT['id']}",
+        f"{API}/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}",
         json={"status": "error", "code": "timeout", "error": "Sign-in timed out"},
     )
 
@@ -256,47 +239,121 @@ async def test_user_flow_sign_in_failed_then_retry(
     _mock_sign_in(aioclient_mock)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await _finish_sign_in(hass, result)
-    assert result["step_id"] == "folder"
+    assert result["step_id"] == "details"
 
 
-async def test_user_flow_already_configured_bridge(
-    hass: HomeAssistant, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test a bridge URL that is already configured aborts."""
-    mock_config_entry.add_to_hass(hass)
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: "other"}
-    )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
-
-
-async def test_user_flow_already_configured_account(
+async def test_user_flow_same_bridge_allows_another_agent(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test a Proton account that is already configured aborts."""
+    """Test a second agent can be added on an already-configured bridge."""
     mock_config_entry.add_to_hass(hass)
-    other_url = "http://other-bridge:8099"
-    aioclient_mock.get(f"{other_url}/api/v1/health", json={"status": "ok"})
-    aioclient_mock.get(
-        f"{other_url}/api/v1/session", json={"signed_in": True, "account": ACCOUNT}
-    )
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock)
+    _mock_sign_in(aioclient_mock)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: other_url, CONF_API_TOKEN: API_TOKEN}
+        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+    )
+    result = await _finish_sign_in(hass, result)
+    assert result["step_id"] == "details"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: "Second", CONF_FOLDER: "Backups"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SESSION_ID] == SIGN_IN_SESSION_ID
+
+
+async def test_user_flow_reuse_existing_session(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a new agent can reuse a Proton session already on the bridge."""
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock, [{"session_id": SESSION_ID, "account": ACCOUNT}])
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {"next_step_id": "keep_account"}
+        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
     )
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "already_configured"
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pick_session"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PICK_SESSION: SESSION_ID}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "details"
+    assert result["description_placeholders"] == {"email": ACCOUNT_EMAIL}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: "Shared", CONF_FOLDER: "Backups"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SESSION_ID] == SESSION_ID
+    assert result["data"][CONF_ACCOUNT_ID] == ACCOUNT_UID
+    # Reusing a session must not start a new browser sign-in.
+    assert not any(
+        call[0] == "POST" and call[1].path == "/api/v1/sessions/sign-in"
+        for call in aioclient_mock.mock_calls
+    )
+
+
+async def test_user_flow_pick_new_account(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test choosing "new account" at the session step signs in fresh."""
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock, [{"session_id": SESSION_ID, "account": ACCOUNT}])
+    _mock_sign_in(aioclient_mock)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+    )
+    assert result["step_id"] == "pick_session"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PICK_SESSION: NEW_SESSION}
+    )
+    result = await _finish_sign_in(hass, result)
+    assert result["step_id"] == "details"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: "Fresh", CONF_FOLDER: "Backups"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_SESSION_ID] == SIGN_IN_SESSION_ID
+
+
+async def test_user_flow_abandoned_after_sign_in_discards_session(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test abandoning the flow after signing in deletes the orphaned session."""
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock)
+    _mock_sign_in(aioclient_mock)
+    aioclient_mock.delete(f"{API}/sessions/{SIGN_IN_SESSION_ID}", status=204)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+    )
+    result = await _finish_sign_in(hass, result)
+    assert result["step_id"] == "details"
+
+    # Abandon the flow before naming the agent; the fresh session is orphaned.
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+    assert any(
+        call[0] == "DELETE" and call[1].path == f"/api/v1/sessions/{SIGN_IN_SESSION_ID}"
+        for call in aioclient_mock.mock_calls
+    )
 
 
 def _discovery_info(token: str = API_TOKEN, uuid: str = "1234") -> HassioServiceInfo:
@@ -319,7 +376,7 @@ async def test_hassio_discovery(
 ) -> None:
     """Test setting up from Supervisor discovery."""
     _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": False, "account": None})
+    _mock_sessions(aioclient_mock)
     _mock_sign_in(aioclient_mock)
 
     result = await hass.config_entries.flow.async_init(
@@ -337,18 +394,20 @@ async def test_hassio_discovery(
 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     result = await _finish_sign_in(hass, result)
-    assert result["step_id"] == "folder"
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "details"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: ACCOUNT_EMAIL, CONF_FOLDER: "Backups"}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_URL] == BRIDGE_URL
     assert result["data"][CONF_API_TOKEN] == API_TOKEN
-    assert result["result"].unique_id == ACCOUNT_UID
+    assert result["data"][CONF_SESSION_ID] == SIGN_IN_SESSION_ID
 
 
 async def test_hassio_discovery_updates_token(
     hass: HomeAssistant, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test a rediscovered bridge with a new token updates the entry."""
+    """Test a rediscovered bridge with a new token updates existing entries."""
     mock_config_entry.add_to_hass(hass)
     result = await hass.config_entries.flow.async_init(
         DOMAIN,
@@ -372,55 +431,43 @@ async def test_hassio_discovery_invalid(hass: HomeAssistant) -> None:
     assert result["reason"] == "discovery_invalid"
 
 
-async def test_reauth_flow_session_still_valid(
+async def test_reauth_flow(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test re-authentication with a new token when the bridge is signed in."""
+    """Test re-authentication signs in a fresh session for the same account."""
     mock_config_entry.add_to_hass(hass)
     _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": True, "account": ACCOUNT})
+    _mock_sign_in(aioclient_mock)
+    aioclient_mock.delete(f"{API}/sessions/{SESSION_ID}", status=204)  # old session sign-out
 
     result = await mock_config_entry.start_reauth_flow(hass)
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "reauth_confirm"
-    # Home Assistant adds a "name" placeholder for reauth flows automatically.
     assert result["description_placeholders"]["email"] == ACCOUNT_EMAIL
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: "new-token"}
     )
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "reauth_successful"
-    assert mock_config_entry.data[CONF_API_TOKEN] == "new-token"
-    assert mock_config_entry.data[CONF_FOLDER] == FOLDER
-
-
-async def test_reauth_flow_sign_in_again(
-    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
-) -> None:
-    """Test re-authentication when the Proton session expired."""
-    mock_config_entry.add_to_hass(hass)
-    _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": False, "account": None})
-    _mock_sign_in(aioclient_mock)
-
-    result = await mock_config_entry.start_reauth_flow(hass)
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
-    )
     result = await _finish_sign_in(hass, result)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_API_TOKEN] == "new-token"
+    assert mock_config_entry.data[CONF_SESSION_ID] == SIGN_IN_SESSION_ID
+    # The replaced session is signed out on the bridge.
+    assert any(
+        call[0] == "DELETE" and call[1].path == f"/api/v1/sessions/{SESSION_ID}"
+        for call in aioclient_mock.mock_calls
+    )
 
 
 async def test_reauth_flow_wrong_account(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test re-authentication with another Proton account aborts."""
+    """Test re-authentication with another Proton account aborts and is discarded."""
     mock_config_entry.add_to_hass(hass)
     _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": False, "account": None})
     _mock_sign_in(aioclient_mock, account=OTHER_ACCOUNT)
+    aioclient_mock.delete(f"{API}/sessions/{SIGN_IN_SESSION_ID}", status=204)
 
     result = await mock_config_entry.start_reauth_flow(hass)
     result = await hass.config_entries.flow.async_configure(
@@ -430,15 +477,50 @@ async def test_reauth_flow_wrong_account(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "wrong_account"
     assert result["description_placeholders"] == {"email": OTHER_ACCOUNT["email"]}
+    # The wrong new session is discarded on the bridge.
+    assert any(
+        call[0] == "DELETE" and call[1].path == f"/api/v1/sessions/{SIGN_IN_SESSION_ID}"
+        for call in aioclient_mock.mock_calls
+    )
+
+
+async def test_reauth_flow_shared_session_kept(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test reauth does not sign out a session another agent still shares."""
+    mock_config_entry.add_to_hass(hass)
+    sibling = MockConfigEntry(
+        domain=DOMAIN,
+        title="Sibling",
+        data={**mock_config_entry.data, CONF_FOLDER: "Other"},
+    )
+    sibling.add_to_hass(hass)
+    _mock_health(aioclient_mock)
+    _mock_sign_in(aioclient_mock)
+    aioclient_mock.delete(f"{API}/sessions/{SESSION_ID}", status=204)
+
+    result = await mock_config_entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+    )
+    result = await _finish_sign_in(hass, result)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert mock_config_entry.data[CONF_SESSION_ID] == SIGN_IN_SESSION_ID
+    # The sibling still uses the old session, so it is left signed in.
+    assert sibling.data[CONF_SESSION_ID] == SESSION_ID
+    assert not any(
+        call[0] == "DELETE" and call[1].path == f"/api/v1/sessions/{SESSION_ID}"
+        for call in aioclient_mock.mock_calls
+    )
 
 
 async def test_reconfigure_flow(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test changing the folder through the reconfigure flow."""
+    """Test changing the name and folder through the reconfigure flow."""
     mock_config_entry.add_to_hass(hass)
     _mock_health(aioclient_mock)
-    aioclient_mock.get(f"{API}/session", json={"signed_in": True, "account": ACCOUNT})
 
     result = await mock_config_entry.start_reconfigure_flow(hass)
     assert result["type"] is FlowResultType.FORM
@@ -446,11 +528,18 @@ async def test_reconfigure_flow(
 
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN, CONF_FOLDER: "New/Folder"},
+        {
+            CONF_NAME: "Renamed",
+            CONF_URL: BRIDGE_URL,
+            CONF_API_TOKEN: API_TOKEN,
+            CONF_FOLDER: "New/Folder",
+        },
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.title == "Renamed"
     assert mock_config_entry.data[CONF_FOLDER] == "New/Folder"
+    assert mock_config_entry.data[CONF_SESSION_ID] == SESSION_ID  # unchanged
 
 
 async def test_reconfigure_flow_invalid_folder(
@@ -461,7 +550,7 @@ async def test_reconfigure_flow_invalid_folder(
     result = await mock_config_entry.start_reconfigure_flow(hass)
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"],
-        {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN, CONF_FOLDER: "../x"},
+        {CONF_NAME: "x", CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN, CONF_FOLDER: "../x"},
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {CONF_FOLDER: "invalid_folder"}

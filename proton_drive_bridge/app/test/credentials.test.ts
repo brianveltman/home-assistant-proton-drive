@@ -1,9 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { FileSessionCredentials, parseStoredSession, SESSION_FILE } from '../src/proton/credentials';
+import {
+    FileSessionCredentials,
+    listSessionIds,
+    parseStoredSession,
+    SESSION_FILE,
+    sessionFileName,
+} from '../src/proton/credentials';
 import { ConsoleTelemetry } from '../src/logger';
 
 const logger = new ConsoleTelemetry('error').getLogger('test');
@@ -77,5 +83,25 @@ describe('parseStoredSession', () => {
         );
         expect(parsed?.session).toEqual({ uid: 'u', accessToken: 'a' });
         expect(parsed?.account).toEqual({ uid: 'id', email: 'e' });
+    });
+});
+
+describe('session files', () => {
+    test('lists session ids, ignoring the legacy file and temp/unrelated files', async () => {
+        const dir = await mkdtemp(path.join(tmpdir(), 'bridge-sessions-'));
+        try {
+            await writeFile(path.join(dir, sessionFileName('abc')), '{}');
+            await writeFile(path.join(dir, sessionFileName('def-123')), '{}');
+            await writeFile(path.join(dir, SESSION_FILE), '{}'); // legacy single-session file
+            await writeFile(path.join(dir, 'client-uid.json'), '{}');
+            await writeFile(path.join(dir, `${sessionFileName('x')}.tmp`), '{}');
+            expect((await listSessionIds(dir)).sort()).toEqual(['abc', 'def-123']);
+        } finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('tolerates a missing data directory', async () => {
+        expect(await listSessionIds(path.join(tmpdir(), 'bridge-missing-xyz-123'))).toEqual([]);
     });
 });
