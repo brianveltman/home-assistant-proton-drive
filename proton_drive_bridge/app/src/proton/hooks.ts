@@ -9,7 +9,7 @@ import type { Logger } from '@protontech/drive-sdk';
  * produce keys from the future that the API rejects.
  */
 export function createServerTimeHook(): AfterResponseHook {
-    return (_request, _options, response) => {
+    return ({ response }) => {
         const serverTime = parseDate(response.headers.get('x-pm-date')) ?? parseDate(response.headers.get('date'));
         if (serverTime) {
             updateServerTime(serverTime);
@@ -25,7 +25,7 @@ export function createServerTimeHook(): AfterResponseHook {
 export function createSdkRequirementsHook(sdkVersion: string, logger: Logger): AfterResponseHook {
     const seen = new Set<string>();
 
-    return (_request, _options, response) => {
+    return ({ response }) => {
         const raw = response.headers.get('x-pm-drive-platform-requirements');
         if (!raw) {
             return;

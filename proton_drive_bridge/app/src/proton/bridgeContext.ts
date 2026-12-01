@@ -120,7 +120,9 @@ export class BridgeContext implements SignInHost {
     // ---- SignInHost ----
 
     createPendingContext(sessionId: string): Promise<AccountContext> {
-        return AccountContext.create(sessionId, this.config, this.telemetry, this.clientUid);
+        // Kept in memory until the sign-in manager commits it, so a sign-in that
+        // is cancelled or fails cannot leave a session file behind.
+        return AccountContext.create(sessionId, this.config, this.telemetry, this.clientUid, { persist: false });
     }
 
     registerContext(context: AccountContext): void {

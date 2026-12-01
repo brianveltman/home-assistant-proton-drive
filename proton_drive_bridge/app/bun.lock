@@ -7,7 +7,7 @@
       "dependencies": {
         "@protontech/crypto": "2.2.0",
         "@protontech/drive-sdk": "0.24.0",
-        "ky": "^1.14.3",
+        "ky": "^2.0.0",
         "proton-drive-sdk-account": "workspace:*",
       },
       "devDependencies": {
@@ -20,7 +20,7 @@
       "name": "proton-drive-sdk-account",
       "version": "0.0.1",
       "dependencies": {
-        "ky": "^1.14.3",
+        "ky": "^2.0.0",
       },
       "peerDependencies": {
         "@protontech/crypto": "^2.2.0",
@@ -61,7 +61,7 @@
 
     "exifreader": ["exifreader@4.57.0", "", { "optionalDependencies": { "@xmldom/xmldom": "^0.9.12" }, "hasInstallScript": true, "bin": { "exifreader": "bin/cli.js" } }, "sha512-h7YW0yBEMe2JA4xTpGKrHoYZK4uylwTcmqAGlcJBdRT/XvJdbHZ9rVa0JiG8mOwVQ3hLRjLQuUDD5tnpJck7Ww=="],
 
-    "ky": ["ky@1.14.3", "", {}, "sha512-9zy9lkjac+TR1c2tG+mkNSVlyOpInnWdSMiue4F+kq8TwJSgv6o8jhLRg8Ho6SnZ9wOYUq/yozts9qQCfk7bIw=="],
+    "ky": ["ky@2.2.0", "", {}, "sha512-4+B63kyZt+Y8snQiUGydK1vgY9xYQJZEh9K/nIAIEts+gYJzy1EiAw3BbK8xpWRuWUpN70SNCMjqRGTm75xxIA=="],
 
     "openpgp": ["@protontech/openpgp@6.3.1", "", { "peerDependencies": { "@openpgp/web-stream-tools": "~0.3.0" }, "optionalPeers": ["@openpgp/web-stream-tools"] }, "sha512-+NUfnF0rbw553xwT09YROb3TBmitumSSgOEx3eQh8LOx7CAKQzo2CLfsbBQz7KFc3+d9iMIMOKLrLzerYCtLIw=="],
 

@@ -19,7 +19,8 @@ export function registerFileRoutes(router: Router, prefix: string, bridge: Bridg
         const store = bridge.getFileStore(params.sessionId);
         const folderPath = pathParam(url);
         const inlineMaxBytes = optionalIntParam(url, 'inline_max_bytes');
-        const entries = await store.list(folderPath, { inlineMaxBytes });
+        const inlineSuffix = url.searchParams.get('inline_suffix') || undefined;
+        const entries = await store.list(folderPath, { inlineMaxBytes, inlineSuffix });
         return jsonResponse({
             entries: entries.map((entry) => ({
                 name: entry.name,

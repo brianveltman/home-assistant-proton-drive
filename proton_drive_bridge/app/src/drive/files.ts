@@ -7,6 +7,12 @@ import { createCollector, createDownloadPipe } from './streams';
 
 /** Hard cap on the size of a file whose content may be inlined into a listing. */
 const MAX_INLINE_BYTES = 10 * 1024 * 1024;
+/**
+ * Hard cap on the content inlined into one listing. A listing is built in
+ * memory, and how many small files a folder holds is not up to the bridge:
+ * files beyond this are listed without their content.
+ */
+export const MAX_INLINE_TOTAL_BYTES = 16 * 1024 * 1024;
 
 export interface FileEntry {
     name: string;
@@ -21,6 +27,8 @@ export interface FileEntry {
 export interface ListOptions {
     /** Inline the base64 content of files up to this size (e.g. small sidecars). */
     inlineMaxBytes?: number;
+    /** Only inline files whose name ends with this (compared case-insensitively). */
+    inlineSuffix?: string;
 }
 
 export interface UploadFileParams {
@@ -97,6 +105,8 @@ export class FileStore {
         }
         const inlineLimit =
             options.inlineMaxBytes === undefined ? undefined : Math.min(options.inlineMaxBytes, MAX_INLINE_BYTES);
+        const inlineSuffix = options.inlineSuffix?.toLowerCase() ?? '';
+        let inlineBudget = MAX_INLINE_TOTAL_BYTES;
 
         const entries: FileEntry[] = [];
         for (const node of await this.folders.listChildren(folder)) {
@@ -112,12 +122,18 @@ export class FileStore {
             if (node.mediaType) {
                 entry.mediaType = node.mediaType;
             }
-            if (inlineLimit !== undefined && size !== undefined && size <= inlineLimit) {
-                try {
-                    const bytes = await this.readSmallFile(node.uid, inlineLimit);
-                    entry.contentBase64 = Buffer.from(bytes).toString('base64');
-                } catch (error: unknown) {
-                    this.logger.warn(`Failed to inline "${entry.name}": ${errorMessage(error)}`);
+            if (inlineLimit !== undefined && entry.name.toLowerCase().endsWith(inlineSuffix)) {
+                // The claimed size is the uploader's word, so both limits also
+                // apply to the bytes actually read (the collector refuses more).
+                const readLimit = Math.min(inlineLimit, inlineBudget);
+                if (size !== undefined && size <= readLimit) {
+                    try {
+                        const bytes = await this.readSmallFile(node.uid, readLimit);
+                        entry.contentBase64 = Buffer.from(bytes).toString('base64');
+                        inlineBudget -= bytes.byteLength;
+                    } catch (error: unknown) {
+                        this.logger.warn(`Failed to inline "${entry.name}": ${errorMessage(error)}`);
+                    }
                 }
             }
             entries.push(entry);

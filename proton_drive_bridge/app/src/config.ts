@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-export const BRIDGE_VERSION = '0.1.0';
+export const BRIDGE_VERSION = '0.1.1';
 
 /**
  * Identifier used in the `x-pm-appversion` header. Proton requires third-party

@@ -1,0 +1,8 @@
+# The build context is this directory (the Dockerfile copies from app/), so
+# this file has to live here to take effect.
+app/node_modules
+# Local runtime data: session files with live Proton credentials.
+app/data
+data
+_data
+**/.DS_Store

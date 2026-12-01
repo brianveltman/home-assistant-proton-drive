@@ -577,11 +577,21 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
             self.hass.async_create_task(self._async_cancel_sign_in(self._sign_in_attempt.id))
 
     async def _async_cancel_sign_in(self, attempt_id: str) -> None:
-        """Cancel the sign-in on the bridge, ignoring failures."""
+        """Cancel the sign-in on the bridge, ignoring failures.
+
+        The sign-in may have completed on the bridge just before the flow was
+        closed, without this flow having seen it. Cancelling does nothing then,
+        so the session it produced is deleted here unless an entry uses it.
+        """
+        client = self._client
         try:
-            await self._client.async_cancel_sign_in(attempt_id)
+            await client.async_cancel_sign_in(attempt_id)
+            status = await client.async_sign_in_status(attempt_id)
         except BridgeError as err:
             _LOGGER.debug("Could not cancel the Proton sign-in: %s", err)
+            return
+        if status.status == "done" and status.session_id:
+            await self._async_discard_created_session(status.session_id)
 
     async def _async_discard_created_session(self, session_id: str) -> None:
         """Delete a fresh session that no entry ended up using (never a reused one)."""

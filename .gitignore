@@ -15,7 +15,14 @@ node_modules/
 
 # Local runtime data of the bridge (never commit sessions)
 proton_drive_bridge/app/data/
+proton_drive_bridge/data/
+proton_drive_bridge/_data/
 /data/
+# Session files hold live Proton credentials; ignore them wherever a data
+# directory ends up inside the checkout.
+proton-session*.json
+proton-session*.json.tmp
+client-uid.json
 
 # OS / editors
 .DS_Store

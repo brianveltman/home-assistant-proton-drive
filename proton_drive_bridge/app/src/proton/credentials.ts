@@ -61,6 +61,10 @@ interface StoredSession {
  * user's keys, so it is written with mode 0600. There is no OS keychain in
  * the container, which is why the file store is used (the official CLI calls
  * this mode `unsafe_file`).
+ *
+ * A session that is still being signed in is created with `persist: false`:
+ * it lives in memory only until `enablePersistence()` commits it, so a
+ * sign-in that is cancelled or fails never leaves credentials on disk.
  */
 export class FileSessionCredentials implements SessionCredentials {
     private userKeyPassword?: string;
@@ -70,6 +74,7 @@ export class FileSessionCredentials implements SessionCredentials {
 
     private readonly callbacks = new Set<() => void>();
     private writeChain: Promise<void> = Promise.resolve();
+    private persistent: boolean;
 
     readonly filePath: string;
 
@@ -77,8 +82,10 @@ export class FileSessionCredentials implements SessionCredentials {
         dataDir: string,
         private readonly logger: Logger,
         fileName: string = SESSION_FILE,
+        options: { persist?: boolean } = {},
     ) {
         this.filePath = path.join(dataDir, fileName);
+        this.persistent = options.persist ?? true;
     }
 
     on(_event: 'sessionInfoChanged', callback: () => void): void {
@@ -161,6 +168,12 @@ export class FileSessionCredentials implements SessionCredentials {
         await this.persist();
     }
 
+    /** Starts keeping the session on disk, beginning with its current state. */
+    async enablePersistence(): Promise<void> {
+        this.persistent = true;
+        await this.persist();
+    }
+
     async signOut(): Promise<void> {
         this.logger.info('Clearing Proton session');
         this.userKeyPassword = undefined;
@@ -180,7 +193,7 @@ export class FileSessionCredentials implements SessionCredentials {
     }
 
     private async persist(): Promise<void> {
-        if (!this.userKeyPassword || !this.sessionInfo) {
+        if (!this.persistent || !this.userKeyPassword || !this.sessionInfo) {
             return;
         }
         const snapshot: StoredSession = {

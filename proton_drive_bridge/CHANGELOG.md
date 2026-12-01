@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- Security: a browser sign-in that is cancelled while Proton completes it no longer leaves a signed-in session on the bridge. The session of a sign-in is now kept in memory until the sign-in succeeds, and a session Proton already issued for a cancelled or failed sign-in is revoked.
+- Security: key material and credentials (armored OpenPGP blocks, recovery secrets, tokens, key passwords) are removed from every log line. A user key that cannot be unlocked no longer puts its private key block and recovery secret into the app log.
+- Folder listings inline at most 16 MiB of file content in total, and accept `inline_suffix` to inline only files whose name ends with it. Files beyond the limit are still listed, without content.
+- Updated the vendored Proton account module to the latest upstream version (Proton Drive SDK commit `79263436`), which moves the bridge's HTTP client from ky 1 to ky 2.
+
 ## 0.1.0
 
 - Initial release: the Proton Drive Bridge app, built on `@protontech/drive-sdk` 0.24.0 — a generic, multi-session Proton Drive file store (each session addressed by id and shareable across backup agents) with browser-based sign-in, file upload/download/list/delete, folder management, and Supervisor discovery.

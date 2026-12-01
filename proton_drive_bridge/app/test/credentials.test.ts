@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -56,6 +56,41 @@ describe('FileSessionCredentials', () => {
         expect(second.uid).toBe('uid');
         expect(second.getUserKeyPassword()).toBe('keypw');
         expect(notified).toBe(1);
+    });
+
+    test('a session that is being signed in stays off disk until it is committed', async () => {
+        const credentials = new FileSessionCredentials(dir, logger, SESSION_FILE, { persist: false });
+        await credentials.load();
+        await credentials.setUserKeyPassword('keypw');
+        await credentials.setSessionInfo({ uid: 'uid', accessToken: 'access', refreshToken: 'refresh' });
+        await credentials.setTelemetryEnabled(false);
+        await credentials.setAccountInfo({ uid: 'user', email: 'me@proton.me' });
+        expect(credentials.isLoggedIn()).toBe(true);
+        expect(await readdir(dir)).toEqual([]);
+
+        await credentials.enablePersistence();
+        expect(await readdir(dir)).toEqual([SESSION_FILE]);
+        const info = await stat(path.join(dir, SESSION_FILE));
+        expect(info.mode & 0o777).toBe(0o600);
+        const stored = JSON.parse(await readFile(path.join(dir, SESSION_FILE), 'utf8'));
+        expect(stored.session).toEqual({ uid: 'uid', accessToken: 'access', refreshToken: 'refresh' });
+        expect(stored.account).toEqual({ uid: 'user', email: 'me@proton.me' });
+
+        // From here on changes are written as usual.
+        await credentials.setSessionInfo({ uid: 'uid', accessToken: 'access-2', refreshToken: 'refresh-2' });
+        const updated = JSON.parse(await readFile(path.join(dir, SESSION_FILE), 'utf8'));
+        expect(updated.session.accessToken).toBe('access-2');
+    });
+
+    test('signing out of an uncommitted session leaves nothing behind', async () => {
+        const credentials = new FileSessionCredentials(dir, logger, SESSION_FILE, { persist: false });
+        await credentials.setUserKeyPassword('keypw');
+        await credentials.setSessionInfo({ uid: 'uid', accessToken: 'access' });
+        await credentials.signOut();
+        expect(credentials.isLoggedIn()).toBe(false);
+        // A write that arrives after the sign-out must not bring the file back.
+        await credentials.setAccountInfo({ uid: 'user', email: 'me@proton.me' });
+        expect(await readdir(dir)).toEqual([]);
     });
 
     test('sign out removes the file', async () => {

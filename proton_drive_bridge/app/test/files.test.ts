@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { type Logger, type NodeEntity, NodeType, type ProtonDriveClient } from '@protontech/drive-sdk';
 
-import { FileStore } from '../src/drive/files';
+import { FileStore, MAX_INLINE_TOTAL_BYTES } from '../src/drive/files';
 import type { AccountContext } from '../src/proton/accountContext';
 
 const silentLogger = {
@@ -30,10 +30,22 @@ interface Stub {
     sdk: ProtonDriveClient;
     trashed: string[];
     deleted: string[];
+    /** UIDs of the files whose content was fetched. */
+    downloaded: string[];
 }
 
-/** SDK stub holding one folder "Backups" with a tar and a metadata sidecar. */
-function stubSdk(): Stub {
+interface ExtraFile {
+    name: string;
+    bytes: Uint8Array;
+    /** The size the uploader declared, when it differs from the real one. */
+    claimedSize?: number;
+}
+
+/**
+ * SDK stub holding one folder "Backups" with a tar and a metadata sidecar,
+ * followed by any extra files (with the UID `extra-<index>`).
+ */
+function stubSdk(extraFiles: ExtraFile[] = []): Stub {
     const root = folderNode('root', 'My files');
     const backups = folderNode('backups', 'Backups');
     const tar = fileNode('tar', 'Core.tar', 100, 'application/x-tar');
@@ -50,8 +62,15 @@ function stubSdk(): Stub {
         ['backups', [tar, meta]],
     ]);
     const content = new Map<string, Uint8Array>([['meta', new TextEncoder().encode('{"k":1}')]]);
+    extraFiles.forEach((file, index) => {
+        const node = fileNode(`extra-${index}`, file.name, file.claimedSize ?? file.bytes.byteLength);
+        nodes.set(node.uid, node);
+        childrenByParent.get('backups')!.push(node);
+        content.set(node.uid, file.bytes);
+    });
     const trashed: string[] = [];
     const deleted: string[] = [];
+    const downloaded: string[] = [];
 
     const sdk = {
         async getMyFilesRootFolder() {
@@ -85,6 +104,7 @@ function stubSdk(): Stub {
         },
         getFileDownloader(uid: string) {
             const bytes = content.get(uid) ?? new Uint8Array();
+            downloaded.push(uid);
             return {
                 getClaimedSizeInBytes: () => bytes.byteLength,
                 downloadToStream: (writable: WritableStream<Uint8Array>) => ({
@@ -110,7 +130,7 @@ function stubSdk(): Stub {
         },
     };
 
-    return { sdk: sdk as unknown as ProtonDriveClient, trashed, deleted };
+    return { sdk: sdk as unknown as ProtonDriveClient, trashed, deleted, downloaded };
 }
 
 function makeStore(sdk: ProtonDriveClient, permanentlyDelete: boolean): FileStore {
@@ -134,6 +154,45 @@ describe('FileStore', () => {
         const tar = entries.find((entry) => entry.name === 'Core.tar');
         expect(meta?.contentBase64).toBe(Buffer.from('{"k":1}').toString('base64'));
         expect(tar?.contentBase64).toBeUndefined();
+    });
+
+    test('inlines only files whose name ends with the requested suffix', async () => {
+        const { sdk, downloaded } = stubSdk([{ name: 'notes.txt', bytes: new TextEncoder().encode('hello') }]);
+        const entries = await makeStore(sdk, false).list('Backups', {
+            inlineMaxBytes: 50,
+            inlineSuffix: '.METADATA.json',
+        });
+        const inlined = entries.filter((entry) => entry.contentBase64 !== undefined).map((entry) => entry.name);
+        expect(inlined).toEqual(['Core.metadata.json']);
+        // Files that are not asked for are not even fetched from Proton.
+        expect(downloaded).toEqual(['meta']);
+    });
+
+    test('does not inline a file that is larger than it claims', async () => {
+        const { sdk } = stubSdk([{ name: 'liar.metadata.json', bytes: new Uint8Array(100), claimedSize: 10 }]);
+        const entries = await makeStore(sdk, false).list('Backups', { inlineMaxBytes: 50 });
+        const liar = entries.find((entry) => entry.name === 'liar.metadata.json');
+        expect(liar).toEqual({ name: 'liar.metadata.json', type: 'file', uid: 'extra-0', size: 10 });
+    });
+
+    test('stops inlining once a listing holds the maximum amount of content', async () => {
+        // Three files that each fit on their own, but not all in one listing.
+        const fileBytes = Math.floor(MAX_INLINE_TOTAL_BYTES * 0.4);
+        const { sdk, downloaded } = stubSdk(
+            ['a', 'b', 'c'].map((name) => ({ name: `${name}.metadata.json`, bytes: new Uint8Array(fileBytes) })),
+        );
+        const entries = await makeStore(sdk, false).list('Backups', {
+            inlineMaxBytes: fileBytes,
+            inlineSuffix: '.metadata.json',
+        });
+
+        const inlined = entries.filter((entry) => entry.contentBase64 !== undefined).map((entry) => entry.name);
+        expect(inlined).toEqual(['Core.metadata.json', 'a.metadata.json', 'b.metadata.json']);
+        const total = entries.reduce((sum, entry) => sum + Buffer.from(entry.contentBase64 ?? '', 'base64').byteLength, 0);
+        expect(total).toBeLessThanOrEqual(MAX_INLINE_TOTAL_BYTES);
+        // The file over the limit is still listed, just without content and without a download.
+        expect(entries.map((entry) => entry.name)).toContain('c.metadata.json');
+        expect(downloaded).toEqual(['meta', 'extra-0', 'extra-1']);
     });
 
     test('returns an empty listing for a folder that does not exist', async () => {
