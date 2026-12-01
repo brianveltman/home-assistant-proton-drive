@@ -49,7 +49,15 @@ export function registerSessionRoutes(router: Router, prefix: string, bridge: Br
     });
 
     router.add('GET', `${prefix}/sessions/:sessionId`, async ({ params, url }) => {
-        const context = bridge.getContext(params.sessionId);
+        const context = bridge.findContext(params.sessionId);
+        if (!context) {
+            // A session this bridge does not hold is not signed in. That is the
+            // case after the app was restored from a backup (which holds no
+            // session files) or reinstalled, and for a session that expired
+            // before the last start.
+            logger.warn(`Session ${params.sessionId} is not on this bridge and has to be signed in again`);
+            return jsonResponse({ session_id: params.sessionId, signed_in: false, account: null });
+        }
         const verify = url.searchParams.get('verify') === '1';
         try {
             const account = await context.accountInfo(verify);

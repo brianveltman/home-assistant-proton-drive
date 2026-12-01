@@ -7,6 +7,11 @@ import type { SessionCredentials, SessionInfo } from 'proton-drive-sdk-account';
 
 import { isErrno } from '../config';
 
+/*
+ * Session file names. Every file that holds credentials has to start with
+ * `proton-session`: the app manifest (`backup_exclude` in config.yaml) keeps
+ * files with such a name out of Home Assistant backups.
+ */
 export const SESSION_FILE = 'proton-session.json';
 export const SESSION_FILE_PREFIX = 'proton-session-';
 

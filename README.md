@@ -29,6 +29,7 @@ Home Assistant Backup  ──►  proton_drive integration  ──HTTP──► 
 - Browser-based Proton sign-in (handles two-factor authentication, passkeys and two-password mode) — your password is entered on Proton's own website, never in Home Assistant.
 - End-to-end encrypted by Proton Drive. Each backup is already encrypted by Home Assistant when it is protected with a password; Proton Drive encrypts everything again at rest.
 - Automatic discovery: when the app is installed, Home Assistant offers to set up the integration for you.
+- Proton sessions stay out of Home Assistant backups: a backup of the app holds no Proton credentials. After a restore you sign in again.
 - **Multiple accounts:** add several backup agents for different Proton accounts. Each agent either reuses a Proton sign-in already on the bridge or signs in fresh, and a shared sign-in is signed out only once the last agent using it is removed — so no stale sessions linger.
 - The app is a general-purpose Proton Drive file store, so it is not limited to backups — other integrations can build on the same file API.
 

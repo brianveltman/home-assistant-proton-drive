@@ -39,7 +39,17 @@ You may rename the folder in Proton Drive, but do not rename or edit these files
 
 ## Signing in again / signing out
 
-The app keeps each Proton session in `/data` (app storage), encrypted key material included, with file permissions restricted to the app. A session is signed out and deleted when the last backup agent using it is removed, so no stale sessions linger; removing one of several agents that share a session leaves the others working. Re-authenticate an agent from **Settings → Devices & services** if its session expires. Reinstalling or resetting the app clears all stored sessions.
+The app keeps each Proton session as a file in `/data` (app storage). A session file holds the session tokens and the key password that unlocks your account's encryption keys, so whoever has a copy of it can use your Proton Drive. The file is readable by the app only and is left out of backups (see [Backups and restore](#backups-and-restore)). A session is signed out and deleted when the last backup agent using it is removed, so no stale sessions linger; removing one of several agents that share a session leaves the others working. Re-authenticate an agent from **Settings → Devices & services** if its session expires. Reinstalling or resetting the app clears all stored sessions.
+
+## Backups and restore
+
+A Home Assistant backup that includes this app never contains the Proton session files. This is fixed in the app and cannot be turned off, so a backup holds no Proton credentials wherever it is stored.
+
+The price is one extra step after a restore. A restored app starts without Proton sessions, and Home Assistant asks you to re-authenticate each Proton Drive backup agent under **Settings → Devices & services**. Sign in to Proton again and the agent continues with the same account, folder and backups.
+
+- **Sessions from before the restore stay signed in at Proton.** A restore replaces the app's storage without signing out, so those sessions remain valid until they expire. To end them sooner, revoke them under *Session management* in your Proton account settings ([Proton's instructions](https://proton.me/support/log-out-all-other-sessions)).
+- **Backups made with app version 0.1.1 or older still contain session files.** Delete those backups, or revoke the session as described above and sign in again.
+- **A backup still contains the API token**, as one of the app options. The token gives access to the bridge, not to Proton directly. Keep backup encryption turned on.
 
 ## Networking
 
@@ -57,10 +67,12 @@ The bridge is a plain container and can run next to a Home Assistant installatio
 
 Then add the **Proton Drive Backup** integration manually and point it at `http://<host>:8099` with the token.
 
+If you back up the data directory yourself, leave out the files whose name starts with `proton-session`. They hold the Proton sessions.
+
 ## Troubleshooting
 
 - **The integration says it cannot connect.** Check the app is running and that the URL and token match the app options.
-- **The integration asks to re-authenticate.** The Proton session expired or was revoked. Open the integration and follow the sign-in prompt again.
+- **The integration asks to re-authenticate.** The Proton session expired or was revoked, or the app was restored from a backup or reinstalled and no longer has it. Open the integration and follow the sign-in prompt again.
 - **Uploads fail with a rate-limit error.** Proton applies the same rate limits to third-party clients as to its own apps. Avoid running many simultaneous backups to Proton Drive.
 
 Set `log_level: debug` and check the app log for details.
