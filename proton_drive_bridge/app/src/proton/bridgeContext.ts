@@ -7,7 +7,7 @@ import type { Logger } from '@protontech/drive-sdk';
 
 import { type BridgeConfig, isErrno } from '../config';
 import { FileStore } from '../drive/files';
-import { NotFoundError } from '../errors';
+import { UnknownSessionError } from '../errors';
 import type { ConsoleTelemetry } from '../logger';
 import { AccountContext } from './accountContext';
 import { getOrCreateClientUid } from './clientUid';
@@ -83,10 +83,15 @@ export class BridgeContext implements SignInHost {
         }));
     }
 
+    /** The session with this id, if the bridge holds it. */
+    findContext(sessionId: string): AccountContext | undefined {
+        return this.contexts.get(sessionId);
+    }
+
     getContext(sessionId: string): AccountContext {
-        const context = this.contexts.get(sessionId);
+        const context = this.findContext(sessionId);
         if (!context) {
-            throw new NotFoundError(`Unknown session ${sessionId}`);
+            throw new UnknownSessionError(sessionId);
         }
         return context;
     }

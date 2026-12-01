@@ -6,11 +6,29 @@ from aiohttp import ClientConnectionError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.proton_drive.const import CONF_FOLDER, DOMAIN
+from custom_components.proton_drive.const import (
+    CONF_API_TOKEN,
+    CONF_FOLDER,
+    CONF_SESSION_ID,
+    DOMAIN,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import CONF_URL
 from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
-from .conftest import ACCOUNT, API, OTHER_ACCOUNT, SESSION_ID, bridge_error
+from .conftest import (
+    ACCOUNT,
+    API,
+    API_TOKEN,
+    BRIDGE_URL,
+    FOLDER,
+    OTHER_ACCOUNT,
+    SESSION_ID,
+    SIGN_IN_ATTEMPT,
+    SIGN_IN_SESSION_ID,
+    bridge_error,
+)
 
 
 async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -54,6 +72,55 @@ async def test_setup_not_signed_in(
     await _setup(hass, mock_config_entry)
     assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
     assert len(_reauth_flows(hass, mock_config_entry)) == 1
+
+
+async def test_restored_app_recovers_by_signing_in_again(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test an agent works again after the app was restored from a backup.
+
+    Backups of the app hold no session files, so the restored bridge has none
+    of the sessions the agents are bound to and reports them as not signed in.
+    Signing in again binds the agent to a new session, with the same account
+    and folder as before.
+    """
+    aioclient_mock.get(
+        f"{API}/sessions/{SESSION_ID}",
+        json={"session_id": SESSION_ID, "signed_in": False, "account": None},
+    )
+    # There is nothing left of the old session to sign out.
+    aioclient_mock.delete(
+        f"{API}/sessions/{SESSION_ID}", status=401, json=bridge_error("unknown_session")
+    )
+    await _setup(hass, mock_config_entry)
+    assert mock_config_entry.state is ConfigEntryState.SETUP_ERROR
+    flows = _reauth_flows(hass, mock_config_entry)
+    assert len(flows) == 1
+
+    aioclient_mock.get(f"{API}/health", json={"status": "ok", "version": "0.1.2"})
+    aioclient_mock.post(f"{API}/sessions/sign-in", status=201, json=SIGN_IN_ATTEMPT)
+    aioclient_mock.get(
+        f"{API}/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}",
+        json={"status": "done", "session_id": SIGN_IN_SESSION_ID, "account": ACCOUNT},
+    )
+    aioclient_mock.get(
+        f"{API}/sessions/{SIGN_IN_SESSION_ID}",
+        json={"session_id": SIGN_IN_SESSION_ID, "signed_in": True, "account": ACCOUNT},
+    )
+    result = await hass.config_entries.flow.async_configure(
+        flows[0]["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    assert mock_config_entry.data[CONF_SESSION_ID] == SIGN_IN_SESSION_ID
+    assert mock_config_entry.data[CONF_FOLDER] == FOLDER
+    assert not _reauth_flows(hass, mock_config_entry)
 
 
 async def test_setup_invalid_token(

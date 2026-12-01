@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Security: Proton session files are no longer part of Home Assistant backups that include the app. After you restore the app from a backup, re-authenticate each Proton Drive backup agent to sign in again. Backups made with earlier versions still contain the session files.
+- A session the app does not hold is now reported as not signed in, so Home Assistant asks you to sign in again. This is the state after the app was restored from a backup, reinstalled or reset. Before, it was reported as not found, and the backup agent kept retrying without asking. The session state reads `signed_in: false`, and the other session routes answer 401 with the code `unknown_session`.
+
 ## 0.1.1
 
 - Security: a browser sign-in that is cancelled while Proton completes it no longer leaves a signed-in session on the bridge. The session of a sign-in is now kept in memory until the sign-in succeeds, and a session Proton already issued for a cancelled or failed sign-in is revoked.

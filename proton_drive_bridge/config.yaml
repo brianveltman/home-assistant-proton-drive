@@ -1,5 +1,5 @@
 name: Proton Drive Bridge
-version: 0.1.1
+version: 0.1.2
 slug: proton_drive_bridge
 description: Generic Proton Drive file store for Home Assistant integrations, built on the official Proton Drive SDK
 url: https://github.com/brianveltman/home-assistant-proton-drive
@@ -17,6 +17,13 @@ ports:
   8099/tcp: null
 ports_description:
   8099/tcp: Bridge API. Leave disabled unless Home Assistant runs outside this host.
+# Session files hold Proton credentials, so they never go into a Home Assistant
+# backup. Every file the bridge writes credentials to has a name that starts
+# with "proton-session" (app/src/proton/credentials.ts). Supervisor compares
+# each pattern with the file name; app/test/backupExclude.test.ts checks that
+# the two stay in step.
+backup_exclude:
+  - proton-session*
 options:
   api_token: ""
   log_level: info

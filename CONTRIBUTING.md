@@ -34,11 +34,11 @@ bun run check-types
 bun test
 ```
 
-Bun is required. If you do not have it locally, run the same checks in the official image:
+Bun is required. If you do not have it locally, run the same checks in the official image (from `proton_drive_bridge`, because the tests read the app manifest):
 
 ```bash
-cd proton_drive_bridge/app
-docker run --rm -v "$PWD":/app -w /app oven/bun:1-alpine \
+cd proton_drive_bridge
+docker run --rm -v "$PWD":/bridge -w /bridge/app oven/bun:1-alpine \
   sh -c "bun install && bun run check-types && bun test"
 ```
 

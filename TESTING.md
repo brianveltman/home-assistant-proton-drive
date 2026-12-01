@@ -17,11 +17,11 @@ bun run check-types  # tsc --noEmit
 bun test
 ```
 
-No local Bun? Run the same checks in the official Bun image:
+No local Bun? Run the same checks in the official Bun image. Mount `proton_drive_bridge`, not `app` alone: the tests read the app manifest (`config.yaml`) next to it.
 
 ```bash
-cd proton_drive_bridge/app
-docker run --rm -v "$PWD":/app -w /app oven/bun:1-alpine \
+cd proton_drive_bridge
+docker run --rm -v "$PWD":/bridge -w /bridge/app oven/bun:1-alpine \
   sh -c "bun install && bun run check-types && bun test"
 ```
 
@@ -101,10 +101,20 @@ and watch the app log. In the Proton Drive web app, the chosen folder should the
 `<name>.tar` and `<name>.metadata.json`. Exercise download/restore and delete from the same
 screen to cover the rest of the agent.
 
+### 7. Check that sessions stay out of backups
+
+The app manifest keeps the session files out of backups (`backup_exclude`). The automated tests cover the manifest and the bridge. To see the result on a real system:
+
+1. Create a backup that includes the **Proton Drive Bridge** app and download it. An encrypted backup has to be decrypted before its archives can be opened.
+2. Extract it. The app's part is the archive named after the app's slug, `local_proton_drive_bridge.tar.gz` for a local install.
+3. In that archive, `data/` holds `options.json` and `client-uid.json`, and no file whose name starts with `proton-session`.
+4. Restore the backup. The app log reports `No Proton sessions yet`, the agent asks for re-authentication under **Settings → Devices & services**, and it lists the same backups again once you have signed in.
+
 ### Re-deploying a change
 
 - **Integration change:** replace `/config/custom_components/proton_drive/` and **restart Home Assistant**. Translations are only reloaded on restart.
 - **App (bridge) change:** replace `/addons/proton_drive_bridge/`, then use the app's **⋮ → Rebuild** (not Restart) so Supervisor rebuilds the image from the new source. The Proton session in the app's `/data` is preserved, so you do not need to sign in again.
+- **App manifest change:** an installed app keeps the `config.yaml` it was installed with, including `backup_exclude`. Reload the app store first (as in step 4), then rebuild. If the `version` changed, Supervisor offers an **Update** and refuses to rebuild.
 
 ### Optional: smoke-test the bridge without Home Assistant
 

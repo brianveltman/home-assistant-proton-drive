@@ -399,17 +399,19 @@ async def test_agents_upload(
     assert len(metadata_puts) == 1
 
 
+# "unknown_session" is what a bridge answers that does not hold the session, as
+# after the app was restored from a backup: those hold no session files.
+@pytest.mark.parametrize("code", ["not_logged_in", "unknown_session"])
 async def test_not_signed_in_triggers_reauth(
     hass: HomeAssistant,
     hass_ws_client: WebSocketGenerator,
     mock_bridge: AiohttpClientMocker,
     mock_config_entry: MockConfigEntry,
+    code: str,
 ) -> None:
     """Test a bridge that lost its Proton session starts re-authentication."""
     mock_bridge.clear_requests()
-    mock_bridge.get(
-        f"{API}/sessions/{SESSION_ID}/files", status=401, json=bridge_error("not_logged_in")
-    )
+    mock_bridge.get(f"{API}/sessions/{SESSION_ID}/files", status=401, json=bridge_error(code))
     client = await hass_ws_client(hass)
     await client.send_json_auto_id({"type": "backup/details", "backup_id": BACKUP_ID})
     response = await client.receive_json()
