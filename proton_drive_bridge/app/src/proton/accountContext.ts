@@ -47,17 +47,23 @@ export class AccountContext {
         private readonly clientUid: string,
     ) {}
 
+    /**
+     * `persist: false` creates the context for a session that is still being
+     * signed in: nothing is written to disk until `persistSession()`.
+     */
     static async create(
         sessionId: string,
         config: BridgeConfig,
         telemetry: ConsoleTelemetry,
         clientUid: string,
+        options: { persist?: boolean } = {},
     ): Promise<AccountContext> {
         const logger = telemetry.getLogger(`session:${sessionId.slice(0, 8)}`);
         const credentials = new FileSessionCredentials(
             config.dataDir,
             telemetry.getLogger('session'),
             sessionFileName(sessionId),
+            options,
         );
         await credentials.load();
 
@@ -120,12 +126,25 @@ export class AccountContext {
         return this.account.loadAccountInfo();
     }
 
-    /** Runs the browser sign-in for this (empty) context and loads the account. */
+    /**
+     * Runs the browser sign-in for this (empty) context and loads the account.
+     *
+     * Aborting `signal` only interrupts the wait between two polls of Proton, so
+     * a poll that is under way can still hand over a session. The abort wins
+     * then: this rejects with the abort reason while the context is logged in,
+     * and it is up to the caller to revoke that session (`signOutAndDelete`).
+     */
     async signIn(onSignInUrl: (url: string) => void, signal: AbortSignal): Promise<AccountInfo> {
         await this.auth.authViaWeb(onSignInUrl, signal);
+        signal.throwIfAborted();
         const info = await this.account.loadAccountInfo();
         this.resetSdk();
         return info;
+    }
+
+    /** Writes the session to disk, for a context created with `persist: false`. */
+    async persistSession(): Promise<void> {
+        await this.credentials.enablePersistence();
     }
 
     get sdk(): ProtonDriveClient {

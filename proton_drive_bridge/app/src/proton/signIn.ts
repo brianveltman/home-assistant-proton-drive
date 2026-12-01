@@ -33,9 +33,11 @@ export interface SignInHost {
 
 /**
  * Browser based sign-in that produces a new bridge session. Each attempt is
- * bound to a freshly generated session id; on success the account context is
- * registered with the bridge, on failure its half-written files are discarded.
- * Only one attempt runs at a time.
+ * bound to a freshly generated session id. Its session exists in memory only
+ * until the attempt succeeds: it is then written to disk and registered with
+ * the bridge. An attempt that fails or is cancelled is never registered, and
+ * a session Proton had already issued for it is revoked. Only one attempt
+ * runs at a time.
  */
 export class SignInManager {
     private readonly entries = new Map<string, SignInEntry>();
@@ -90,16 +92,27 @@ export class SignInManager {
     }
 
     private async run(entry: SignInEntry, started: PromiseWithResolvers<string>): Promise<void> {
+        const { signal } = entry.controller;
+        let context: AccountContext | undefined;
         try {
-            const context = await this.host.createPendingContext(entry.sessionId);
+            context = await this.host.createPendingContext(entry.sessionId);
             const account = await context.signIn((signInUrl) => {
-                entry.state = { status: 'pending', signInUrl };
+                if (entry.state.status === 'pending') {
+                    entry.state = { status: 'pending', signInUrl };
+                }
                 started.resolve(signInUrl);
-            }, entry.controller.signal);
+            }, signal);
+            // A cancel can arrive while Proton is completing the sign-in, or
+            // while the session is written to disk. It wins either way: from
+            // the last check to the registration below nothing is awaited.
+            signal.throwIfAborted();
+            await context.persistSession();
+            signal.throwIfAborted();
             this.host.registerContext(context);
             entry.state = { status: 'done', sessionId: entry.sessionId, account };
         } catch (error: unknown) {
-            const mapped = toSignInError(error);
+            // Once cancelled, whatever else went wrong no longer matters.
+            const mapped = toSignInError(signal.aborted ? signal.reason : error);
             if (entry.state.status === 'pending') {
                 entry.state = { status: 'error', code: mapped.code, error: mapped.message };
             }
@@ -107,8 +120,22 @@ export class SignInManager {
                 this.logger.warn(`Browser sign-in failed: ${mapped.message}`);
             }
             started.reject(mapped);
-            await this.host.discardSession(entry.sessionId);
+            await this.abandon(entry.sessionId, context);
         }
+    }
+
+    /** Cleans up after an attempt that will not be registered. */
+    private async abandon(sessionId: string, context: AccountContext | undefined): Promise<void> {
+        if (context?.isLoggedIn()) {
+            // Proton already issued the session. Nothing will ever use it, so
+            // revoke it instead of leaving it signed in.
+            try {
+                await context.signOutAndDelete();
+            } catch (error: unknown) {
+                this.logger.warn(`Could not revoke the session of an abandoned sign-in: ${errorMessage(error)}`);
+            }
+        }
+        await this.host.discardSession(sessionId);
     }
 
     private prune(): void {

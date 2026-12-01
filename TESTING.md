@@ -51,7 +51,7 @@ From the repository root:
 tar --exclude '__pycache__' -czf proton_drive-integration.tgz -C custom_components proton_drive
 
 # App -> /addons/proton_drive_bridge
-tar --exclude node_modules --exclude data -czf proton_drive-bridge-addon.tgz proton_drive_bridge
+tar --exclude node_modules --exclude data --exclude _data -czf proton_drive-bridge-addon.tgz proton_drive_bridge
 ```
 
 ### 2. Copy them onto the Home Assistant host
@@ -115,8 +115,13 @@ cd proton_drive_bridge
 docker build -t proton-drive-bridge .
 docker run --rm -p 8099:8099 \
   -e BRIDGE_API_TOKEN=smoke-test-token-please-change \
-  -v "$PWD/_data":/data proton-drive-bridge
+  -v "$PWD/app/data":/data proton-drive-bridge
 ```
+
+`app/data` is git-ignored (it is also what `bun run dev` uses). Once you sign in it holds a
+live Proton session (tokens and the key password) in `proton-session-<id>.json`, so never
+commit or share that directory. When you are done, sign the session out with
+`DELETE /api/v1/sessions/<session_id>` rather than only deleting the file.
 
 Then, against `http://localhost:8099`:
 

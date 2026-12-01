@@ -19,15 +19,25 @@ import re
 
 from homeassistant.components.backup import AgentBackup
 
-from .api import BridgeError, FileEntry, OpenStream, ProtonDriveBridgeClient
+from .api import (
+    BridgeError,
+    BridgeResponseTooLargeError,
+    FileEntry,
+    OpenStream,
+    ProtonDriveBridgeClient,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 METADATA_FORMAT = "home-assistant-backup"
 TAR_SUFFIX = ".tar"
 METADATA_SUFFIX = ".metadata.json"
-# Metadata sidecars are tiny; this bounds both the inline listing and a fallback read.
+# Metadata sidecars are tiny; this bounds each one, inlined in a listing or read on its own.
 MAX_METADATA_BYTES = 5 * 1024 * 1024
+# What one listing reads of them in total. Anyone who can write to the folder
+# decides how many sidecars there are, so their number must not decide how much
+# memory Home Assistant spends on them.
+MAX_FOLDER_METADATA_BYTES = 16 * 1024 * 1024
 # Proton Drive limits names to 255 bytes; leave room for " (n)" and the suffixes.
 _MAX_BASE_NAME_BYTES = 200
 _MAX_NAME_ATTEMPTS = 1000
@@ -177,18 +187,19 @@ class ProtonDriveBackupStore:
 
     async def async_list(self) -> list[StoredBackup]:
         """List the backups stored in the folder."""
-        entries = await self._client.async_list_files(
-            self._folder, inline_max_bytes=MAX_METADATA_BYTES
+        return await self._pair(await self._list_entries())
+
+    async def _list_entries(self) -> list[FileEntry]:
+        """List the folder, with the content of the metadata sidecars inlined."""
+        return await self._client.async_list_files(
+            self._folder, inline_max_bytes=MAX_METADATA_BYTES, inline_suffix=METADATA_SUFFIX
         )
-        return await self._pair(entries)
 
     async def async_upload(
         self, backup: AgentBackup, suggested_name: str, open_stream: OpenStream
     ) -> StoredBackup:
         """Upload a backup as a tar plus a metadata sidecar."""
-        entries = await self._client.async_list_files(
-            self._folder, inline_max_bytes=MAX_METADATA_BYTES
-        )
+        entries = await self._list_entries()
         existing = await self._pair(entries)
         taken = {entry.name for entry in entries}
         names = build_backup_names(suggested_name, backup.backup_id, taken)
@@ -263,13 +274,8 @@ class ProtonDriveBackupStore:
         """Pair metadata sidecars with their tar files into stored backups."""
         files_by_name = {entry.name: entry for entry in entries if entry.type == "file"}
         backups: list[StoredBackup] = []
-        for entry in entries:
-            if entry.type != "file":
-                continue
-            base = strip_suffix(entry.name, METADATA_SUFFIX)
-            if base is None:
-                continue
-            metadata = await self._read_metadata(entry)
+        async for entry, base, content in self._sidecars(entries):
+            metadata = parse_metadata_file(content)
             if metadata is None:
                 continue
             tar_name = metadata["tar_file"] or tar_name_for_base(base)
@@ -294,22 +300,69 @@ class ProtonDriveBackupStore:
             )
         return backups
 
-    async def _read_metadata(self, entry: FileEntry) -> dict | None:
-        """Return the parsed sidecar for an entry, using the inlined content if present."""
+    async def _sidecars(
+        self, entries: list[FileEntry]
+    ) -> AsyncIterator[tuple[FileEntry, str, bytes]]:
+        """Yield each metadata sidecar with its base name and its content.
+
+        One sidecar is limited to MAX_METADATA_BYTES and all of them together to
+        MAX_FOLDER_METADATA_BYTES, whatever the folder holds.
+        """
+        budget = MAX_FOLDER_METADATA_BYTES
+        for entry in entries:
+            if entry.type != "file":
+                continue
+            base = strip_suffix(entry.name, METADATA_SUFFIX)
+            if base is None:
+                continue
+            if budget <= 0:
+                _LOGGER.warning(
+                    'The metadata files in "%s" exceed %s bytes in total; ignoring "%s" '
+                    "and any further ones",
+                    self._folder,
+                    MAX_FOLDER_METADATA_BYTES,
+                    entry.name,
+                )
+                return
+            try:
+                content = await self._read_sidecar(entry)
+            except BridgeResponseTooLargeError:
+                _LOGGER.warning(
+                    'Ignoring "%s": metadata file is larger than %s bytes',
+                    entry.name,
+                    MAX_METADATA_BYTES,
+                )
+                # What was read before giving up counts towards the total as well.
+                budget -= MAX_METADATA_BYTES
+                continue
+            if content is None:
+                continue
+            budget -= len(content)
+            yield entry, base, content
+
+    async def _read_sidecar(self, entry: FileEntry) -> bytes | None:
+        """Return the content of a sidecar, using what the listing inlined if present.
+
+        The size a listing reports is whatever the uploader declared and may be
+        missing, so it only serves to skip a file early. MAX_METADATA_BYTES is
+        enforced on the bytes that arrive: reading stops, and
+        BridgeResponseTooLargeError is raised, once there are more.
+        """
         if entry.content is not None:
-            return parse_metadata_file(entry.content)
+            if len(entry.content) > MAX_METADATA_BYTES:
+                raise BridgeResponseTooLargeError(MAX_METADATA_BYTES)
+            return entry.content
         if entry.size is not None and entry.size > MAX_METADATA_BYTES:
             _LOGGER.warning(
                 'Ignoring "%s": metadata file is too large (%s bytes)', entry.name, entry.size
             )
             return None
         try:
-            chunks = [
-                chunk async for chunk in await self._client.async_download_file(
-                    self._folder, entry.name
-                )
-            ]
+            return await self._client.async_read_file(
+                self._folder, entry.name, max_bytes=MAX_METADATA_BYTES
+            )
+        except BridgeResponseTooLargeError:
+            raise
         except BridgeError as err:
             _LOGGER.warning('Failed to read metadata file "%s": %s', entry.name, err)
             return None
-        return parse_metadata_file(b"".join(chunks))

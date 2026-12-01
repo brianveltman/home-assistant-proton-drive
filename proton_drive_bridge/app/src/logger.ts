@@ -4,6 +4,24 @@ import type { LogLevelName } from './config';
 
 const LEVEL_ORDER: Record<LogLevelName, number> = { debug: 0, info: 1, warning: 2, error: 3 };
 
+/** JSON members of Proton API records and of the session file that hold credentials or key material. */
+const SECRET_MEMBER =
+    /"(PrivateKey|RecoverySecret|AccessToken|RefreshToken|Token|KeySalt|(?:User)?KeyPassword|Password)"\s*:\s*"(?:[^"\\]|\\.)*"/gi;
+/** An armored OpenPGP block (private key, encrypted token, signature), also when it is cut off. */
+const PGP_BLOCK = /-----BEGIN PGP [A-Z ]+-----[\s\S]*?(?:-----END PGP [A-Z ]+-----|$)/g;
+
+/**
+ * Removes credentials and key material from a log line.
+ *
+ * Modules the bridge does not control (the vendored account module, the Drive
+ * SDK) log through this logger and may put a whole API record into a message.
+ * The add-on log is read by more people, and kept for longer, than the session
+ * file, so none of that may reach it.
+ */
+export function redactSecrets(line: string): string {
+    return line.replace(SECRET_MEMBER, '"$1":"[redacted]"').replace(PGP_BLOCK, '[redacted PGP block]');
+}
+
 /**
  * Minimal telemetry implementation for the Proton Drive SDK: logs go to the
  * console (captured by the add-on log), metrics are logged at debug level and
@@ -22,7 +40,7 @@ export class ConsoleTelemetry implements ProtonDriveTelemetry {
         }
         const { eventName, ...rest } = event;
         // Metric payloads may contain error objects; keep them readable.
-        console.debug(`${new Date().toISOString()} DEBUG [metric] ${eventName} ${safeJson(rest)}`);
+        console.debug(redactSecrets(`${new Date().toISOString()} DEBUG [metric] ${eventName} ${safeJson(rest)}`));
     }
 }
 
@@ -53,7 +71,9 @@ export class ConsoleLogger implements Logger {
             return;
         }
         const details = args.length ? ` ${args.map(formatArg).join(' ')}` : '';
-        const line = `${new Date().toISOString()} ${level.toUpperCase()} [${this.name}] ${message}${details}`;
+        const line = redactSecrets(
+            `${new Date().toISOString()} ${level.toUpperCase()} [${this.name}] ${message}${details}`,
+        );
         switch (level) {
             case 'debug':
                 console.debug(line);

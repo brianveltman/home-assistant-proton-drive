@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import AsyncGenerator
 from io import StringIO
+import json
+from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import ClientConnectionError
@@ -15,7 +18,9 @@ from pytest_homeassistant_custom_component.typing import (
     WebSocketGenerator,
 )
 
+from custom_components.proton_drive import api, backup_store
 from custom_components.proton_drive.backup import async_register_backup_agents_listener
+from custom_components.proton_drive.backup_store import MAX_METADATA_BYTES
 from custom_components.proton_drive.const import DATA_BACKUP_AGENT_LISTENERS, DOMAIN
 from homeassistant.components.backup import DOMAIN as BACKUP_DOMAIN, AgentBackup
 from homeassistant.config_entries import SOURCE_REAUTH
@@ -28,13 +33,49 @@ from .conftest import (
     BACKUP_METADATA,
     ENTRY_ID,
     FILES_LISTING,
+    METADATA_FILE,
     METADATA_NAME,
     SESSION_ID,
+    TAR_ENTRY,
     TAR_NAME,
     bridge_error,
 )
 
 AGENT_ID = f"{DOMAIN}.{ENTRY_ID}"
+LISTING_URL = f"{API}/sessions/{SESSION_ID}/files"
+CONTENT_URL = f"{API}/sessions/{SESSION_ID}/files/content"
+
+
+def _backup_files(index: int, *, padding: int = 0) -> tuple[dict[str, Any], dict[str, Any], bytes]:
+    """Return the tar entry, the sidecar entry (not inlined) and the sidecar of a backup."""
+    tar_name = f"backup-{index}.tar"
+    sidecar = json.dumps(
+        {
+            **METADATA_FILE,
+            "tar_file": tar_name,
+            "backup": {**BACKUP_METADATA, "backup_id": f"backup-{index}"},
+            "padding": "x" * padding,
+        }
+    ).encode()
+    tar_entry = {**TAR_ENTRY, "name": tar_name, "uid": f"vol~tar{index}"}
+    sidecar_entry = {
+        "name": f"backup-{index}.metadata.json",
+        "type": "file",
+        "uid": f"vol~meta{index}",
+        "size": len(sidecar),
+        "media_type": "application/json",
+    }
+    return tar_entry, sidecar_entry, sidecar
+
+
+async def _list_backup_ids(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> list[str]:
+    """Return the IDs of the backups the agent lists, expecting no agent error."""
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "backup/info"})
+    response = await client.receive_json()
+    assert response["success"]
+    assert response["result"]["agent_errors"] == {}
+    return [backup["backup_id"] for backup in response["result"]["backups"]]
 
 
 @pytest.fixture(autouse=True)
@@ -87,6 +128,136 @@ async def test_agents_list_backups(hass: HomeAssistant, hass_ws_client: WebSocke
     assert backups[0]["backup_id"] == BACKUP_ID
     assert backups[0]["name"] == BACKUP_METADATA["name"]
     assert backups[0]["agents"] == {AGENT_ID: {"protected": False, "size": 34519040}}
+
+
+async def test_metadata_not_inlined_is_read_separately(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, mock_bridge: AiohttpClientMocker
+) -> None:
+    """Test a sidecar the listing did not inline is fetched on its own."""
+    tar_entry, sidecar_entry, sidecar = _backup_files(1)
+    mock_bridge.clear_requests()
+    mock_bridge.get(LISTING_URL, json={"entries": [tar_entry, {**sidecar_entry, "size": None}]})
+    mock_bridge.get(CONTENT_URL, content=sidecar)
+
+    assert await _list_backup_ids(hass, hass_ws_client) == ["backup-1"]
+    reads = [call for call in mock_bridge.mock_calls if call[1].path.endswith("/files/content")]
+    assert [call[1].query["name"] for call in reads] == ["backup-1.metadata.json"]
+
+
+async def test_listing_asks_to_inline_sidecars_only(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, mock_bridge: AiohttpClientMocker
+) -> None:
+    """Test the listing asks the bridge to inline metadata sidecars, not every small file."""
+    assert await _list_backup_ids(hass, hass_ws_client) == [BACKUP_ID]
+    query = mock_bridge.mock_calls[-1][1].query
+    assert query["inline_suffix"] == ".metadata.json"
+    assert query["inline_max_bytes"] == str(MAX_METADATA_BYTES)
+
+
+async def test_oversized_metadata_of_unknown_size_is_ignored(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_bridge: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a sidecar without a reported size is not read beyond the limit.
+
+    The size comes from the uploader, so a planted file can leave it out; the
+    limit has to hold for what the bridge actually sends.
+    """
+    good_tar, good_sidecar_entry, good_sidecar = _backup_files(1)
+    big_tar, big_sidecar_entry, big_sidecar = _backup_files(2, padding=MAX_METADATA_BYTES)
+    mock_bridge.clear_requests()
+    mock_bridge.get(
+        LISTING_URL,
+        json={
+            "entries": [
+                big_tar,
+                {**big_sidecar_entry, "size": None},
+                good_tar,
+                {**good_sidecar_entry, "size": None},
+            ]
+        },
+    )
+    mock_bridge.get(CONTENT_URL, params={"name": big_sidecar_entry["name"]}, content=big_sidecar)
+    mock_bridge.get(CONTENT_URL, params={"name": good_sidecar_entry["name"]}, content=good_sidecar)
+
+    assert await _list_backup_ids(hass, hass_ws_client) == ["backup-1"]
+    assert 'Ignoring "backup-2.metadata.json": metadata file is larger than' in caplog.text
+
+
+async def test_oversized_inlined_metadata_is_ignored(
+    hass: HomeAssistant, hass_ws_client: WebSocketGenerator, mock_bridge: AiohttpClientMocker
+) -> None:
+    """Test inlined content above the limit is not used, whatever size is reported."""
+    tar_entry, sidecar_entry, sidecar = _backup_files(1, padding=MAX_METADATA_BYTES)
+    mock_bridge.clear_requests()
+    mock_bridge.get(
+        LISTING_URL,
+        json={
+            "entries": [
+                tar_entry,
+                {
+                    **sidecar_entry,
+                    "size": 100,
+                    "content_base64": base64.b64encode(sidecar).decode(),
+                },
+            ]
+        },
+    )
+    mock_bridge.get(CONTENT_URL, content=sidecar)
+
+    assert await _list_backup_ids(hass, hass_ws_client) == []
+
+
+async def test_metadata_read_per_listing_is_limited(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_bridge: AiohttpClientMocker,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test the number of sidecars in a folder does not decide how much is read."""
+    mock_bridge.clear_requests()
+    entries: list[dict[str, Any]] = []
+    sidecar_size = 0
+    for index in range(1, 6):
+        tar_entry, sidecar_entry, sidecar = _backup_files(index)
+        sidecar_size = len(sidecar)
+        if index % 2:
+            sidecar_entry["content_base64"] = base64.b64encode(sidecar).decode()
+        else:
+            # Every other sidecar is read on its own; both ways count towards the total.
+            sidecar_entry["size"] = None
+            mock_bridge.get(CONTENT_URL, params={"name": sidecar_entry["name"]}, content=sidecar)
+        entries += [tar_entry, sidecar_entry]
+    mock_bridge.get(LISTING_URL, json={"entries": entries})
+    # Room for two and a half sidecars: the third still fits, the fourth does not.
+    monkeypatch.setattr(backup_store, "MAX_FOLDER_METADATA_BYTES", sidecar_size * 5 // 2)
+
+    assert await _list_backup_ids(hass, hass_ws_client) == ["backup-1", "backup-2", "backup-3"]
+    assert 'ignoring "backup-4.metadata.json" and any further ones' in caplog.text
+    reads = [call for call in mock_bridge.mock_calls if call[1].path.endswith("/files/content")]
+    assert [call[1].query["name"] for call in reads] == ["backup-2.metadata.json"]
+
+
+async def test_oversized_listing_is_an_agent_error(
+    hass: HomeAssistant,
+    hass_ws_client: WebSocketGenerator,
+    mock_bridge: AiohttpClientMocker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test a listing larger than the client accepts fails instead of being buffered."""
+    monkeypatch.setattr(api, "MAX_LISTING_BYTES", 64)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "backup/info"})
+    response = await client.receive_json()
+
+    assert response["success"]
+    assert response["result"]["agent_errors"] == {
+        AGENT_ID: "Proton Drive backup operation failed: "
+        "Response from bridge is larger than 64 bytes"
+    }
 
 
 async def test_agents_get_backup(hass: HomeAssistant, hass_ws_client: WebSocketGenerator) -> None:

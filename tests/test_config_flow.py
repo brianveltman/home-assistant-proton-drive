@@ -356,6 +356,82 @@ async def test_user_flow_abandoned_after_sign_in_discards_session(
     )
 
 
+SIGN_IN_STATUS_URL = f"{API}/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}"
+
+
+async def _abandon_during_sign_in(hass: HomeAssistant) -> None:
+    """Start a sign-in and close the flow before it has polled the bridge."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+    )
+    assert result["type"] is FlowResultType.SHOW_PROGRESS
+    hass.config_entries.flow.async_abort(result["flow_id"])
+    await hass.async_block_till_done()
+
+
+def _deleted_paths(aioclient_mock: AiohttpClientMocker) -> list[str]:
+    return [call[1].path for call in aioclient_mock.mock_calls if call[0] == "DELETE"]
+
+
+async def test_user_flow_abandoned_during_sign_in_cancels_it(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test abandoning the flow while signing in cancels the sign-in on the bridge."""
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock)
+    aioclient_mock.post(f"{API}/sessions/sign-in", status=201, json=SIGN_IN_ATTEMPT)
+    aioclient_mock.delete(SIGN_IN_STATUS_URL, status=204)
+    aioclient_mock.get(
+        SIGN_IN_STATUS_URL,
+        json={"status": "error", "code": "cancelled", "error": "Sign-in cancelled"},
+    )
+
+    await _abandon_during_sign_in(hass)
+
+    assert _deleted_paths(aioclient_mock) == [f"/api/v1/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}"]
+
+
+async def test_user_flow_abandoned_as_sign_in_completes_discards_session(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Test a sign-in that completed unseen by the abandoned flow leaves no session behind.
+
+    The bridge cannot cancel a sign-in that is already done, so its session
+    would stay signed in with no agent ever using it.
+    """
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock)
+    _mock_sign_in(aioclient_mock)
+    aioclient_mock.delete(SIGN_IN_STATUS_URL, status=204)
+    aioclient_mock.delete(f"{API}/sessions/{SIGN_IN_SESSION_ID}", status=204)
+
+    await _abandon_during_sign_in(hass)
+
+    assert _deleted_paths(aioclient_mock) == [
+        f"/api/v1/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}",
+        f"/api/v1/sessions/{SIGN_IN_SESSION_ID}",
+    ]
+
+
+async def test_user_flow_abandoned_as_sign_in_completes_keeps_session_in_use(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the clean-up of an abandoned sign-in never deletes a session an agent uses."""
+    mock_config_entry.add_to_hass(hass)
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock)
+    _mock_sign_in(aioclient_mock, session_id=SESSION_ID)
+    aioclient_mock.delete(SIGN_IN_STATUS_URL, status=204)
+    aioclient_mock.delete(f"{API}/sessions/{SESSION_ID}", status=204)
+
+    await _abandon_during_sign_in(hass)
+
+    assert _deleted_paths(aioclient_mock) == [f"/api/v1/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}"]
+
+
 def _discovery_info(token: str = API_TOKEN, uuid: str = "1234") -> HassioServiceInfo:
     return HassioServiceInfo(
         config={
