@@ -86,24 +86,27 @@ The details are in [Beta versions](proton_drive_bridge/DOCS.md#beta-versions) in
 
 ## Compared with other HA Proton Drive integrations
 
-[Ashishdevasia's ha-proton-drive-backup](https://github.com/ashishdevasia/ha-proton-drive-backup), is a full backup manager based on sabeechen's Google Drive Backup add-on. It uses Proton's official command-line tool.
+[Ashishdevasia's ha-proton-drive-backup](https://github.com/ashishdevasia/ha-proton-drive-backup) is a full backup manager based on sabeechen's Google Drive Backup add-on. It uses Proton's official command-line tool.
+
+[LouisBrunner's ha-proton-drive](https://github.com/LouisBrunner/ha-proton-drive) is, like this repo, a backup agent, but in a single custom integration. The table describes its latest release, v0.0.13, which reaches Proton through unofficial libraries and asks for your Proton password in Home Assistant. It uses the same domain as this repo, `proton_drive`, so the two can't be installed side by side.
 
 This repo adds a storage location into Home Assistant's built-in backup system (a "backup agent"), using the same backup-agent model as Home Assistant's Link backup integration. This repo also offers a bridge app that runs the Proton Drive SDK as a library to integrate with other HA integrations.
 
-| | This repo | Others |
-| --- | --- | --- |
-| Form | Custom integration with bridge app | One app with its own web UI |
-| Proton access | `@protontech/drive-sdk`, plus a copied-in sign-in module built by Proton AG | Proton's CLI: one process per operation, one at a time, reading its text and JSON output |
-| Proton Credentials | Never stored in HA. Proton handle credentials and 2FA | Never stored in HA. Proton handle credentials and 2FA |
-| Schedule and retention | Home Assistant's built-in backup system | Its own: generational retention, separate limits for HA and Proton, partial backups |
-| Transfers | Streamed end to end | Written to a temp file in `/data` first, so it needs free disk space equal to the backup size |
-| Proton session inside HA backups | Never | In every full backup |
-| Supervisor permissions | `default` role, no mapped folders | `admin` role, HA and auth APIs, read-write `/backup`, plus `/config` and `/ssl` |
-| Proton accounts | Multi-account, and agents can share a sign-in | One |
-| Install types | Any (the bridge also runs as a plain Docker container) | HA OS or Supervised only |
-| Setup | Two installs, linked by discovery | One install |
-| Minimum HA | 2026.4 | Unknown |
-| Languages | English | 9 |
+| | This repo | ashishdevasia | LouisBrunner |
+| --- | --- | --- | --- |
+| Form | Custom integration with bridge app | One app with its own web UI | Custom integration only |
+| Proton access | `@protontech/drive-sdk`, plus a copied-in sign-in module built by Proton AG | Proton's CLI: one process per operation, one at a time, reading its text and JSON output | Unofficial Go libraries (go-proton-api, Proton-API-Bridge) that call Proton's API directly |
+| Proton Credentials | Never stored in HA. Proton handles credentials and 2FA | Never stored in HA. Proton handles credentials and 2FA | Entered in HA: email, password and a 6-digit 2FA code. The password isn't stored |
+| Schedule and retention | Home Assistant's built-in backup system | Its own: generational retention, separate limits for HA and Proton, partial backups | Home Assistant's built-in backup system |
+| Transfers | Streamed end to end | Written to a temp file in `/data` first, so it needs free disk space equal to the backup size | Written to a temp file in `/config/tmp_backups` first, so it needs free disk space equal to the backup size |
+| Deleting | Permanent by default, or to the trash | Permanent by default | To the Proton Drive trash |
+| Proton session inside HA backups | Never | In every full backup | Yes: the session tokens and key password are in the integration's settings |
+| Supervisor permissions | `default` role, no mapped folders | `admin` role, HA and auth APIs, read-write `/backup`, plus `/config` and `/ssl` | None: it runs inside Home Assistant itself |
+| Proton accounts | Multi-account, and agents can share a sign-in | One | Multi-account, one folder per account |
+| Install types | Any (the bridge also runs as a plain Docker container) | HA OS or Supervised only | Any, on arm64 or x64 |
+| Setup | Two installs, linked by discovery | One install | One install |
+| Minimum HA | 2026.4 | Unknown | 2025.4 |
+| Languages | English | 9 | English |
 
 ## Development and testing
 
