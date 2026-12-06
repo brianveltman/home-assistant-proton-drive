@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- The app is installed from a prebuilt image (`ghcr.io/brianveltman/{arch}-proton-drive-bridge`) instead of being built on your device, so installing and updating it is faster.
+- The app identifies itself to Proton by this project's GitHub repository, its release channel and the commit it was built from, as `external-drive-brianveltman_home_assistant_proton_drive@0.2.0-stable+<commit>` instead of `external-drive-home_assistant_backup@0.1.2-alpha`. Builds of a branch other than `main` report the `beta` channel. The app log shows the value at startup.
+- The app is now named Proton Drive Bridge (unofficial).
+- Updated the Proton Drive SDK (`@protontech/drive-sdk`) to 0.25.0.
+- The app image is built on Bun 1.4.5, pinned by version and digest, instead of the newest Bun 1.x.
+
 ## 0.1.2
 
 - Security: Proton session files are no longer part of Home Assistant backups that include the app. After you restore the app from a backup, re-authenticate each Proton Drive backup agent to sign in again. Backups made with earlier versions still contain the session files.
