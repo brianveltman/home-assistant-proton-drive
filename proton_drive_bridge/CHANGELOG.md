@@ -6,6 +6,16 @@
   instead of in this file.
 -->
 
+## 0.3.0
+
+### Breaking changes
+
+- Automate API token generation and management (#12)
+
+### Features
+
+- Add beta and stable release workflows (#13)
+
 ## 0.2.0
 
 - The app is installed from a prebuilt image (`ghcr.io/brianveltman/{arch}-proton-drive-bridge`) instead of being built on your device, so installing and updating it is faster.
