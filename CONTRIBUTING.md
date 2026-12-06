@@ -5,8 +5,8 @@
 ```
 custom_components/proton_drive/   Home Assistant integration (Python backup agent)
 proton_drive_bridge/              Home Assistant app
-  config.yaml, build.yaml         App manifest and build config
-  Dockerfile                      App image (Bun on Alpine)
+  config.yaml                     App manifest
+  Dockerfile                      App image (Bun on Alpine, pinned version)
   app/                            Bridge service (TypeScript, runs on Bun)
     src/                          Source
       config.ts, logger.ts        Config loading and logging
@@ -34,13 +34,20 @@ bun run check-types
 bun test
 ```
 
-Bun is required. If you do not have it locally, run the same checks in the official image (from `proton_drive_bridge`, because the tests read the app manifest):
+Bun is required. If you do not have it locally, run the same checks in the Bun image the app is built from (from `proton_drive_bridge`, because the tests read the app manifest):
 
 ```bash
 cd proton_drive_bridge
-docker run --rm -v "$PWD":/bridge -w /bridge/app oven/bun:1-alpine \
+docker run --rm -v "$PWD":/bridge -w /bridge/app "$(sed -n 's/^FROM //p' Dockerfile)" \
   sh -c "bun install && bun run check-types && bun test"
 ```
+
+### Updating dependencies
+
+Dependabot proposes weekly updates for the bridge's npm packages, the Bun base image and the GitHub Actions. The `Dockerfile` pins Bun by version and digest, and CI tests the bridge with that version. Two npm packages are left out of Dependabot and updated by hand:
+
+- `@protontech/crypto`: `patches/` holds a patch for the exact installed version, so a new version needs a new patch.
+- `ky`: the vendored account module declares it too, and `vendor/` must stay an unmodified upstream copy. Update it when you refresh the vendored module.
 
 See [`TESTING.md`](TESTING.md) for installing both parts on Home Assistant and running a real backup.
 

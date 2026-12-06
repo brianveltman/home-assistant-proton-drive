@@ -1,35 +1,32 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+# Dependabot version updates. `directory` must be the folder that holds the
+# manifest: Dependabot does not look in subfolders.
+# https://docs.github.com/code-security/dependabot/working-with-dependabot/dependabot-options-reference
 
 version: 2
 updates:
-  - package-ecosystem: "pip" # See documentation for possible values
-    directory: "/" # Location of package manifests
+  # Bridge npm packages (package.json and bun.lock). The vendored Proton
+  # account module is a workspace of this project, so Dependabot also edits
+  # its package.json when it bumps a package that module declares. vendor/
+  # must stay an unmodified upstream copy, so those packages are excluded.
+  - package-ecosystem: "bun"
+    directory: "/proton_drive_bridge/app"
     schedule:
       interval: "weekly"
-  - package-ecosystem: "uv" # See documentation for possible values
-    directory: "/" # Location of package manifests
+    ignore:
+      # Patched for the exact installed version (patches/), and a peer
+      # dependency of the vendored module. Update by hand with a new patch.
+      - dependency-name: "@protontech/crypto"
+      # A dependency of the vendored module. Update it when refreshing vendor/.
+      - dependency-name: "ky"
+
+  # The Bun base image pinned in proton_drive_bridge/Dockerfile.
+  - package-ecosystem: "docker"
+    directory: "/proton_drive_bridge"
     schedule:
       interval: "weekly"
-  - package-ecosystem: "npm" # See documentation for possible values
-    directory: "/" # Location of package manifests
-    schedule:
-      interval: "weekly"
-  - package-ecosystem: "github-actions" # See documentation for possible values
-    directory: "/" # Location of package manifests
-    schedule:
-      interval: "weekly"
-  - package-ecosystem: "docker" # See documentation for possible values
-    directory: "/" # Location of package manifests
-    schedule:
-      interval: "weekly"
-  - package-ecosystem: "bun" # See documentation for possible values
-    directory: "/" # Location of package manifests
-    schedule:
-      interval: "weekly"
-  - package-ecosystem: "docker-compose" # See documentation for possible values
-    directory: "/" # Location of package manifests
+
+  # Actions used in .github/workflows.
+  - package-ecosystem: "github-actions"
+    directory: "/"
     schedule:
       interval: "weekly"
