@@ -84,6 +84,27 @@ Every change is published as a beta of both parts before it is released. Use the
 
 The details are in [Beta versions](proton_drive_bridge/DOCS.md#beta-versions) in the app docs.
 
+## Compared with other HA Proton Drive integrations
+
+[Ashishdevasia's ha-proton-drive-backup](https://github.com/ashishdevasia/ha-proton-drive-backup), is a full backup manager based on sabeechen's Google Drive Backup add-on. It uses Proton's official command-line tool.
+
+This repo adds a storage location into Home Assistant's built-in backup system (a "backup agent"), using the same backup-agent model as Home Assistant's Link backup integration. This repo also offers a bridge app that runs the Proton Drive SDK as a library to integrate with other HA integrations.
+
+| | This repo | Others |
+| --- | --- | --- |
+| Form | Custom integration with bridge app | One app with its own web UI |
+| Proton access | `@protontech/drive-sdk`, plus a copied-in sign-in module built by Proton AG | Proton's CLI: one process per operation, one at a time, reading its text and JSON output |
+| Proton Credentials | Never stored in HA. Proton handle credentials and 2FA | Never stored in HA. Proton handle credentials and 2FA |
+| Schedule and retention | Home Assistant's built-in backup system | Its own: generational retention, separate limits for HA and Proton, partial backups |
+| Transfers | Streamed end to end | Written to a temp file in `/data` first, so it needs free disk space equal to the backup size |
+| Proton session inside HA backups | Never | In every full backup |
+| Supervisor permissions | `default` role, no mapped folders | `admin` role, HA and auth APIs, read-write `/backup`, plus `/config` and `/ssl` |
+| Proton accounts | Multi-account, and agents can share a sign-in | One |
+| Install types | Any (the bridge also runs as a plain Docker container) | HA OS or Supervised only |
+| Setup | Two installs, linked by discovery | One install |
+| Minimum HA | 2026.4 | Unknown |
+| Languages | English | 9 |
+
 ## Development and testing
 
 - Bridge (TypeScript): `cd proton_drive_bridge/app && bun install && bun run check-types && bun test`
