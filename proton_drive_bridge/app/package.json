@@ -1,6 +1,6 @@
 {
     "name": "proton-drive-ha-bridge",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "private": false,
     "type": "module",
     "description": "Integrates Proton Drive with Home Assistant using the official Proton Drive SDK",
