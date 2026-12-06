@@ -6,6 +6,10 @@
   instead of in this file.
 -->
 
+## 0.3.2
+
+- Updated docs
+
 ## 0.3.1
 
 **Full Changelog**: https://github.com/brianveltman/home-assistant-proton-drive/compare/v0.3.0...v0.3.1
