@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
  * (config.yaml); a test checks that the three agree. A published build
  * reports the version it was published as instead (see `buildVersion`).
  */
-export const BRIDGE_VERSION = '0.3.1';
+export const BRIDGE_VERSION = '0.3.2';
 
 /** GitHub repository (`owner/name`) a build reports when its build arguments do not name one. */
 const DEFAULT_BUILD_REPOSITORY = 'brianveltman/home-assistant-proton-drive';
