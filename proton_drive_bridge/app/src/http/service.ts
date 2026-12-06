@@ -2,7 +2,6 @@ import type { Logger } from '@protontech/drive-sdk';
 
 import { AccountApiError } from 'proton-drive-sdk-account';
 
-import type { BridgeConfig } from '../config';
 import type { BridgeContext } from '../proton/bridgeContext';
 import { createTokenGuard } from './access';
 import { HttpError, toErrorPayload } from './errors';
@@ -16,7 +15,8 @@ export const API_PREFIX = '/api/v1';
 
 export interface BridgeServiceDeps {
     bridge: BridgeContext;
-    config: Pick<BridgeConfig, 'apiToken'>;
+    /** The token clients must send as `Authorization: Bearer`. */
+    apiToken: string;
     logger: Logger;
 }
 
@@ -26,7 +26,7 @@ export interface BridgeService {
 
 /**
  * Assembles the HTTP API used by the Home Assistant integration. Everything
- * except `/health` requires the configured API token.
+ * except `/health` requires the API token.
  */
 export function createBridgeService(deps: BridgeServiceDeps): BridgeService {
     const { bridge, logger } = deps;
@@ -35,7 +35,7 @@ export function createBridgeService(deps: BridgeServiceDeps): BridgeService {
     registerSessionRoutes(router, API_PREFIX, bridge, logger);
     registerFileRoutes(router, API_PREFIX, bridge);
 
-    const isAuthorized = createTokenGuard(deps.config.apiToken);
+    const isAuthorized = createTokenGuard(deps.apiToken);
     const publicPaths = new Set([`${API_PREFIX}/health`]);
 
     return {

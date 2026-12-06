@@ -9,6 +9,8 @@ const SECRET_MEMBER =
     /"(PrivateKey|RecoverySecret|AccessToken|RefreshToken|Token|KeySalt|(?:User)?KeyPassword|Password)"\s*:\s*"(?:[^"\\]|\\.)*"/gi;
 /** An armored OpenPGP block (private key, encrypted token, signature), also when it is cut off. */
 const PGP_BLOCK = /-----BEGIN PGP [A-Z ]+-----[\s\S]*?(?:-----END PGP [A-Z ]+-----|$)/g;
+/** The bridge's own API token, in the form `http/apiToken.ts` creates it. */
+const API_TOKEN = /pdb_[0-9a-f]{64}/g;
 
 /**
  * Removes credentials and key material from a log line.
@@ -19,7 +21,10 @@ const PGP_BLOCK = /-----BEGIN PGP [A-Z ]+-----[\s\S]*?(?:-----END PGP [A-Z ]+---
  * file, so none of that may reach it.
  */
 export function redactSecrets(line: string): string {
-    return line.replace(SECRET_MEMBER, '"$1":"[redacted]"').replace(PGP_BLOCK, '[redacted PGP block]');
+    return line
+        .replace(SECRET_MEMBER, '"$1":"[redacted]"')
+        .replace(PGP_BLOCK, '[redacted PGP block]')
+        .replace(API_TOKEN, '[redacted API token]');
 }
 
 /**

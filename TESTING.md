@@ -78,8 +78,8 @@ new custom integration. A Core restart is enough, and it also reloads translatio
 
 1. **Settings → Apps → App store → ⋮ → Reload**. A **Local apps** section now lists **Proton Drive Bridge**.
 2. Open it and **Install**. Supervisor builds the image on the device; the first build downloads dependencies and takes a few minutes.
-3. In **Configuration**, set `api_token` to a long random string (`openssl rand -hex 24`), set `log_level: debug` for the first run, and save.
-4. **Start** the app and open the **Log** tab. It should report the SDK version and `No Proton session yet`.
+3. In **Configuration**, set `log_level: debug` for the first run and save. Leave `api_token` empty: the app creates it.
+4. **Start** the app and open the **Log** tab. It should report the SDK version, `Created a new API token and saved it in the app options` and `No Proton sessions yet`. The **Configuration** tab now shows the token in `api_token`.
 
 ### 5. Connect the integration
 
@@ -88,7 +88,7 @@ Home Assistant usually discovers the app and offers a **Proton Drive Backup** en
 **Add integration → Proton Drive Backup** and enter:
 
 - **URL:** `http://local-proton-drive-bridge:8099` (the app's internal hostname; no port mapping needed)
-- **API token:** the same secret
+- **API token:** the `api_token` value from the app's **Configuration** tab
 
 Then open the **Sign in at Proton** link shown in the dialog, complete the login on Proton's
 own site (two-factor, passkeys and two-password accounts all work), and choose the folder for
@@ -124,11 +124,10 @@ The bridge is a plain container, so you can exercise the Proton path on any mach
 cd proton_drive_bridge
 docker build -t proton-drive-bridge .
 docker run --rm -p 8099:8099 \
-  -e BRIDGE_API_TOKEN=smoke-test-token-please-change \
   -v "$PWD/app/data":/data proton-drive-bridge
 ```
 
-`app/data` is git-ignored (it is also what `bun run dev` uses). Once you sign in it holds a
+The bridge creates its API token on the first start and writes it to `app/data/api-token`; `TOKEN=$(cat app/data/api-token)` puts it in a shell variable. `app/data` is git-ignored (it is also what `bun run dev` uses). Once you sign in it holds a
 live Proton session (tokens and the key password) in `proton-session-<id>.json`, so never
 commit or share that directory. When you are done, sign the session out with
 `DELETE /api/v1/sessions/<session_id>` rather than only deleting the file.
@@ -136,7 +135,7 @@ commit or share that directory. When you are done, sign the session out with
 Then, against `http://localhost:8099`:
 
 - `GET /api/v1/health` — no token required.
-- `POST /api/v1/sessions/sign-in` with header `Authorization: Bearer smoke-test-token-please-change` → open the returned `sign_in_url`, sign in, then poll `GET /api/v1/sessions/sign-in/<id>` until it reports `done` (the response then includes a `session_id`).
+- `POST /api/v1/sessions/sign-in` with header `Authorization: Bearer $TOKEN` → open the returned `sign_in_url`, sign in, then poll `GET /api/v1/sessions/sign-in/<id>` until it reports `done` (the response then includes a `session_id`).
 - List files for that session with `GET /api/v1/sessions/<session_id>/files?path=Test`. Each session is one Proton account; sign in again for another.
 
 This is the quickest way to confirm Proton sign-in and the SDK in isolation, before involving Home Assistant.

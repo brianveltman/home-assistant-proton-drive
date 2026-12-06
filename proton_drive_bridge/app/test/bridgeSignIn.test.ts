@@ -25,7 +25,6 @@ const CANCELLED: SignInState = { status: 'error', code: 'cancelled', error: 'Sig
 
 function bridgeConfig(dataDir: string): BridgeConfig {
     return {
-        apiToken: 'test-api-token',
         host: '127.0.0.1',
         port: 0,
         dataDir,

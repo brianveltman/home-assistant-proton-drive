@@ -48,12 +48,11 @@ Home Assistant Backup  ──►  proton_drive integration  ──HTTP──► 
 1. In Home Assistant, go to **Settings → Apps** (formerly Add-ons) **→ App store**.
 2. Open the three-dots menu → **Repositories**, and add this repository URL.
 3. Install **Proton Drive Bridge** from the store.
-4. In the app **Configuration** tab, set an **API token** to a long random string (for example the output of `openssl rand -hex 24`). This secret is what the integration uses to authenticate to the bridge.
-5. Start the app.
+4. Start the app. On the first start it creates the API token the integration uses to authenticate to the bridge, and shows it as `api_token` on the app's **Configuration** tab. To replace the token later, clear that field, save and restart the app.
 
 ### 2. Set up the integration
 
-When the app is running, Home Assistant discovers it and offers to set up a **Proton Drive** backup agent under **Settings → Devices & services**. Click **Configure** and follow the prompts. If discovery does not appear, add it manually with **Add integration → Proton Drive** and enter the bridge URL and the API token (for a locally installed app the URL is `http://local-proton-drive-bridge:8099`).
+When the app is running, Home Assistant discovers it and offers to set up a **Proton Drive** backup agent under **Settings → Devices & services**. Click **Configure** and follow the prompts. If discovery does not appear, add it manually with **Add integration → Proton Drive** and enter the bridge URL and the `api_token` value from the app's **Configuration** tab (for a locally installed app the URL is `http://local-proton-drive-bridge:8099`).
 
 During setup you choose a Proton account — reuse one already signed in on the bridge, or sign in fresh in your browser — give the backup agent a name, and choose the Proton Drive folder for backups (default: `Home Assistant Backups`). **To add another**, open the integration and use **+ Add entry**; you can reuse an existing sign-in or add a different account. A sign-in shared by several agents is kept until the last of them is removed.
 

@@ -3,14 +3,14 @@
     "step": {
       "user": {
         "title": "Connect to the Proton Drive Bridge",
-        "description": "Enter the address of the Proton Drive Bridge app and the API token you configured in its options. The hostname is shown on the app page, for example `http://a1b2c3d4-proton-drive-bridge:8099`.\n\nThis is a third-party application not officially supported by Proton.",
+        "description": "Enter the address of the Proton Drive Bridge app and its API token, shown as `api_token` on the app's Configuration tab. The hostname is shown on the app page, for example `http://a1b2c3d4-proton-drive-bridge:8099`.\n\nThis is a third-party application not officially supported by Proton.",
         "data": {
           "url": "Bridge URL",
           "api_token": "API token"
         },
         "data_description": {
           "url": "Address of the bridge, including the port.",
-          "api_token": "Must match the `api_token` option of the app."
+          "api_token": "The app creates it; copy it from `api_token` on the app's Configuration tab."
         }
       },
       "hassio_confirm": {
@@ -34,7 +34,7 @@
       },
       "reauth_confirm": {
         "title": "Re-authenticate Proton Drive",
-        "description": "The bridge for {email} needs attention. Confirm the bridge address and API token; if the Proton session expired you will be asked to sign in again.\n\nThis is a third-party application not officially supported by Proton.",
+        "description": "The bridge for {email} needs attention. Confirm the bridge address and API token (shown as `api_token` on the app's Configuration tab); if the Proton session expired you will be asked to sign in again.\n\nThis is a third-party application not officially supported by Proton.",
         "data": {
           "url": "Bridge URL",
           "api_token": "API token"

@@ -1,5 +1,5 @@
 name: Proton Drive Bridge (unofficial)
-version: 0.1.2
+version: 0.2.0
 slug: proton_drive_bridge
 description: Generic Proton Drive file store for Home Assistant integrations, built on the official Proton Drive SDK
 url: https://github.com/brianveltman/home-assistant-proton-drive
@@ -29,6 +29,8 @@ options:
   log_level: info
   permanently_delete: true
 schema:
-  api_token: password
+  # Optional, so the field can be cleared: the app then creates a new token
+  # and saves it here (app/src/http/apiToken.ts).
+  api_token: password?
   log_level: list(debug|info|warning|error)
   permanently_delete: bool

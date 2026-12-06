@@ -10,23 +10,26 @@ All Proton account access and all encryption happen with the official [Proton Dr
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `api_token` | _(required)_ | Shared secret the integration uses to authenticate to the bridge. Use a long random value, e.g. `openssl rand -hex 24`. Keep it secret. |
+| `api_token` | _(created by the app)_ | Token the integration uses to authenticate to the bridge. The app creates it on the first start and passes it to Home Assistant through discovery, so you never have to enter it there. To create a new token, clear the field, save and restart the app. A token you type in yourself is replaced. Keep it secret. |
 | `log_level` | `info` | One of `debug`, `info`, `warning`, `error`. Use `debug` when troubleshooting. |
 | `permanently_delete` | `true` | When `true`, files removed through this app are deleted permanently and free up Proton Drive storage right away. When `false` they are only moved to the Proton Drive trash. |
 
 Example:
 
 ```yaml
-api_token: "REPLACE_WITH_A_LONG_RANDOM_SECRET"
 log_level: info
 permanently_delete: true
 ```
 
 ## Setup
 
-1. Set `api_token` and start the app.
-2. Home Assistant discovers the app and offers to set up the **Proton Drive Backup** integration. Accept it (or add the integration manually and enter the bridge URL and the same token).
+1. Start the app. It creates its API token on the first start.
+2. Home Assistant discovers the app and offers to set up the **Proton Drive Backup** integration. Accept it (or add the integration manually and enter the bridge URL and the `api_token` value from the app's **Configuration** tab).
 3. Sign in to Proton in your browser when prompted, and pick the folder for backups.
+
+## Replacing the API token
+
+Clear the `api_token` field on the app's **Configuration** tab, save and restart the app. The app creates a new token and passes it to Home Assistant, which updates its Proton Drive backup agents on its own. The old token stops working right away, so any other client of the bridge needs the new one. A backup agent that you set up by hand with a different bridge address asks you to re-authenticate: enter the new token there.
 
 ## How the backup integration stores backups
 
@@ -59,19 +62,18 @@ The bridge listens on port `8099` inside the app network. You do not need to exp
 
 The bridge is a plain container and can run next to a Home Assistant installation that cannot use apps (for example Home Assistant Container). Build the image from `proton_drive_bridge/` and run it with:
 
-- `BRIDGE_API_TOKEN` — the shared secret (required).
 - `BRIDGE_PORT` — port to listen on (default `8099`).
 - `BRIDGE_DATA_DIR` — directory for the session and client id (mount a volume to persist it; default `/data`).
 - `BRIDGE_LOG_LEVEL` — `debug` | `info` | `warning` | `error`.
 - `BRIDGE_PERMANENTLY_DELETE` — `true` or `false`.
 
-Then add the **Proton Drive Backup** integration manually and point it at `http://<host>:8099` with the token.
+The bridge creates its API token on the first start and keeps it in the file `api-token` in the data directory; `BRIDGE_API_TOKEN` is no longer used. Read the token with `docker exec <container> cat /data/api-token`, then add the **Proton Drive Backup** integration manually and point it at `http://<host>:8099` with that token. To replace the token, delete the file, restart the container and re-authenticate the backup agents with the new one.
 
 If you back up the data directory yourself, leave out the files whose name starts with `proton-session`. They hold the Proton sessions.
 
 ## Troubleshooting
 
-- **The integration says it cannot connect.** Check the app is running and that the URL and token match the app options.
+- **The integration says it cannot connect.** Check the app is running and that the URL matches the app's address and the token matches `api_token` on the app's **Configuration** tab.
 - **The integration asks to re-authenticate.** The Proton session expired or was revoked, or the app was restored from a backup or reinstalled and no longer has it. Open the integration and follow the sign-in prompt again.
 - **Uploads fail with a rate-limit error.** Proton applies the same rate limits to third-party clients as to its own apps. Avoid running many simultaneous backups to Proton Drive.
 

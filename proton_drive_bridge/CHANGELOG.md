@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Security: the app now creates its own API token (256 random bits) and keeps it in the `api_token` option, where the Configuration tab shows it. Tokens you set yourself are no longer supported: on the first start after this update the app replaces yours with a new one. Home Assistant receives the new token through discovery and updates its Proton Drive backup agents on its own. Scripts or other clients of the bridge need the new token from the Configuration tab, and a backup agent set up by hand with a different bridge address asks you to re-authenticate with it.
+- To replace the API token, clear the `api_token` field, save and restart the app.
+- Running the bridge as a plain container: `BRIDGE_API_TOKEN` is no longer used. The bridge keeps its token in the file `api-token` in its data directory; enter that token in Home Assistant.
+
 ## 0.1.2
 
 - Security: Proton session files are no longer part of Home Assistant backups that include the app. After you restore the app from a backup, re-authenticate each Proton Drive backup agent to sign in again. Backups made with earlier versions still contain the session files.

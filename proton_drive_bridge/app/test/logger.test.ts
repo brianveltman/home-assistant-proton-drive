@@ -5,6 +5,7 @@ import { VERIFICATION_STATUS } from '@protontech/crypto/constants';
 
 import { type AccountApi, Addresses, type Logger, type SessionCredentials } from 'proton-drive-sdk-account';
 
+import { generateApiToken } from '../src/http/apiToken';
 import { ConsoleLogger, ConsoleTelemetry, redactSecrets } from '../src/logger';
 
 const KEY_PASSWORD = 'dummy-key-password';
@@ -92,6 +93,12 @@ describe('redactSecrets', () => {
 
     test('removes an armored block that is cut off', () => {
         expect(redactSecrets('token -----BEGIN PGP MESSAGE-----\nwcBMA')).toBe('token [redacted PGP block]');
+    });
+
+    test('removes the API token the bridge created', () => {
+        const token = generateApiToken();
+        expect(redactSecrets(`Bearer ${token}`)).toBe('Bearer [redacted API token]');
+        expect(redactSecrets(JSON.stringify({ api_token: token }))).toBe('{"api_token":"[redacted API token]"}');
     });
 
     test('removes credentials and key material from serialized records', () => {
