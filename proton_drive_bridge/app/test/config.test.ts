@@ -20,7 +20,7 @@ describe('loadConfig', () => {
         const optionsPath = path.join(dir, 'options.json');
         await writeFile(optionsPath, JSON.stringify({ api_token: 'secret-token', log_level: 'debug', permanently_delete: false }));
         const config = await loadConfig({}, optionsPath);
-        expect(config.apiToken).toBe('secret-token');
+        expect(config.configuredApiToken).toBe('secret-token');
         expect(config.logLevel).toBe('debug');
         expect(config.permanentlyDelete).toBe(false);
         expect(config.port).toBe(8099);
@@ -38,20 +38,21 @@ describe('loadConfig', () => {
             { BRIDGE_API_TOKEN: 'from-env', BRIDGE_PORT: '9000', BRIDGE_DATA_DIR: '/tmp/x', BRIDGE_LOG_LEVEL: 'WARN', SUPERVISOR_TOKEN: 'sup' },
             optionsPath,
         );
-        expect(config.apiToken).toBe('from-env');
+        expect(config.configuredApiToken).toBe('from-env');
         expect(config.port).toBe(9000);
         expect(config.dataDir).toBe('/tmp/x');
         expect(config.logLevel).toBe('warning');
         expect(config.supervisorToken).toBe('sup');
     });
 
-    test('fails without an API token', async () => {
-        await expect(loadConfig({}, path.join(dir, 'missing.json'))).rejects.toThrow('API token');
+    test('needs no API token; the bridge creates its own', async () => {
+        const config = await loadConfig({}, path.join(dir, 'missing.json'));
+        expect(config.configuredApiToken).toBeUndefined();
     });
 
     test('rejects invalid values', async () => {
-        await expect(loadConfig({ BRIDGE_API_TOKEN: 't', BRIDGE_LOG_LEVEL: 'loud' }, path.join(dir, 'missing.json'))).rejects.toThrow('log level');
-        await expect(loadConfig({ BRIDGE_API_TOKEN: 't', BRIDGE_PORT: '70000' }, path.join(dir, 'missing.json'))).rejects.toThrow('port');
+        await expect(loadConfig({ BRIDGE_LOG_LEVEL: 'loud' }, path.join(dir, 'missing.json'))).rejects.toThrow('log level');
+        await expect(loadConfig({ BRIDGE_PORT: '70000' }, path.join(dir, 'missing.json'))).rejects.toThrow('port');
     });
 
     describe('app version reported to Proton', () => {

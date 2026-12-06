@@ -29,7 +29,6 @@ const SECRETS = [KEY_PASSWORD, SESSION.accessToken, SESSION.refreshToken];
 
 function bridgeConfig(dataDir: string): BridgeConfig {
     return {
-        apiToken: API_TOKEN,
         host: '127.0.0.1',
         port: 0,
         dataDir,
@@ -157,7 +156,7 @@ describe('app backups', () => {
 
         const service = createBridgeService({
             bridge: restored,
-            config: { apiToken: API_TOKEN },
+            apiToken: API_TOKEN,
             logger: telemetry.getLogger('http'),
         });
         const send = (method: string, route: string) =>

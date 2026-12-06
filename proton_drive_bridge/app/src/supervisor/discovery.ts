@@ -9,9 +9,11 @@ const SUPERVISOR_DISCOVERY_URL = 'http://supervisor/discovery';
 /**
  * Announces the bridge to Home Assistant through the Supervisor discovery
  * API, so the integration can be set up without typing the address and token.
+ * The integration also copies a changed token into the entries it already
+ * has, which is how a new API token reaches Home Assistant.
  * Only runs when started as an add-on (the Supervisor injects the token).
  */
-export async function publishDiscovery(config: BridgeConfig, logger: Logger): Promise<boolean> {
+export async function publishDiscovery(config: BridgeConfig, apiToken: string, logger: Logger): Promise<boolean> {
     if (!config.supervisorToken) {
         logger.debug('Not running under the Supervisor; skipping discovery');
         return false;
@@ -23,7 +25,7 @@ export async function publishDiscovery(config: BridgeConfig, logger: Logger): Pr
             host,
             port: config.port,
             url: `http://${host}:${config.port}`,
-            api_token: config.apiToken,
+            api_token: apiToken,
         },
     };
 

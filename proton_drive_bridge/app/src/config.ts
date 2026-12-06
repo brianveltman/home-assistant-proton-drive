@@ -15,8 +15,11 @@ export const DISCOVERY_SERVICE = 'proton_drive';
 export type LogLevelName = 'debug' | 'info' | 'warning' | 'error';
 
 export interface BridgeConfig {
-    /** Shared secret that Home Assistant must send as bearer token. */
-    apiToken: string;
+    /**
+     * The `api_token` option, or `BRIDGE_API_TOKEN`. The bridge only uses a
+     * token it created itself; see `ensureApiToken`.
+     */
+    configuredApiToken?: string;
     host: string;
     port: number;
     /** Directory for persistent state (Proton session, client UID). */
@@ -57,20 +60,14 @@ export async function loadConfig(
 ): Promise<BridgeConfig> {
     const options = await readOptions(optionsPath);
 
-    const apiToken = firstString(env.BRIDGE_API_TOKEN, options.api_token)?.trim() ?? '';
-    if (!apiToken) {
-        throw new ConfigError(
-            'No API token configured. Set the "api_token" add-on option or the BRIDGE_API_TOKEN environment variable.',
-        );
-    }
-
+    const configuredApiToken = firstString(env.BRIDGE_API_TOKEN, options.api_token)?.trim() || undefined;
     const logLevel = parseLogLevel(firstString(env.BRIDGE_LOG_LEVEL, options.log_level) ?? 'info');
     const permanentlyDelete = parseBoolean(firstDefined(env.BRIDGE_PERMANENTLY_DELETE, options.permanently_delete), true);
     const port = parsePort(env.BRIDGE_PORT ?? '8099');
     const protonBaseUrl = stripProtocol(env.PROTON_DRIVE_BASE_URL || 'drive-api.proton.me');
 
     return {
-        apiToken,
+        configuredApiToken,
         host: env.BRIDGE_HOST || '0.0.0.0',
         port,
         dataDir: env.BRIDGE_DATA_DIR || '/data',

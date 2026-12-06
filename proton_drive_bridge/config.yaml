@@ -33,6 +33,8 @@ options:
   log_level: info
   permanently_delete: true
 schema:
-  api_token: password
+  # Optional, so the field can be cleared: the app then creates a new token
+  # and saves it here (app/src/http/apiToken.ts).
+  api_token: password?
   log_level: list(debug|info|warning|error)
   permanently_delete: bool
