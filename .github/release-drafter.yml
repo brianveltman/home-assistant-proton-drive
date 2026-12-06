@@ -1,0 +1,70 @@
+# Release Drafter keeps the next release as a draft on GitHub: the pull
+# requests merged since the last published release, and the next version. The
+# Release workflow (.github/workflows/release.yml) runs it for every push to
+# main and publishes that version as a beta; publishing the draft makes it the
+# stable release. See CONTRIBUTING.md, "Releases and betas".
+# Options: https://github.com/release-drafter/release-drafter#configuration-options
+
+name-template: 'v$RESOLVED_VERSION'
+tag-template: 'v$RESOLVED_VERSION'
+
+# The release notes also become the section for the version in
+# proton_drive_bridge/CHANGELOG.md, under a "## <version>" heading.
+category-template: '### $TITLE'
+change-template: '- $TITLE ($NUMBERS)'
+# Shows these characters as text. With @ a title such as "Bump @scope/package"
+# mentions no one.
+change-title-escapes: '\<*_&@'
+no-changes-template: '- No changes'
+template: |
+  $CHANGES
+
+# Pull request titles follow Conventional Commits, such as "feat(bridge)!: add x".
+categories:
+  # The next version: while the major version is 0, a breaking change or a
+  # feature raises the minor version. Everything else raises the patch version.
+  # The label "major" raises the major version.
+  - title: Breaking changes
+    semver-increment: minor
+    exclusive: true
+    when:
+      - conventional:
+          breaking: true
+      - label: breaking
+  - title: Features
+    semver-increment: minor
+    exclusive: true
+    when:
+      - conventional:
+          type: feat
+      - label: enhancement
+  - title: Fixes
+    exclusive: true
+    when:
+      - conventional:
+          type: fix
+      - label: bug
+  - title: Dependencies
+    exclusive: true
+    when:
+      label: dependencies
+  - title: Other changes
+  - type: pre-exclude
+    when:
+      label: skip-changelog
+  - type: version-resolver
+    semver-increment: major
+    when:
+      label: major
+
+# One entry for the Dependabot updates of a package between two releases.
+group-changes:
+  - pattern: '/^Bump (?<group>.+?) from (?<from>\S+) to (?<to>\S+)(?<group_in> in .+)?$/'
+    title-template: 'Bump $GROUP from $FIRST_FROM to $LAST_TO$GROUP_IN'
+
+replacers:
+  # The category says what kind of change it is: "feat(bridge)!: add x"
+  # becomes "Add x".
+  - target: change-title
+    search: '/^\w+(?:\([^)]*\))?!?: (.*)$/'
+    replace: '\u$1'

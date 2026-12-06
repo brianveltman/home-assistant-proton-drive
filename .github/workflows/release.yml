@@ -1,0 +1,425 @@
+name: Release
+
+# Publishes the Proton Drive Bridge app: a beta for every push to main, and the
+# stable version when a GitHub release is published. Release Drafter
+# (.github/release-drafter.yml) keeps the next release as a draft. See
+# CONTRIBUTING.md, "Releases and betas".
+#
+# - Pull request: builds the app image for each architecture and checks that
+#   the app starts. Nothing is published.
+# - Push to main: Release Drafter proposes the next version, X.Y.Z, from the
+#   pull requests merged since the last release. The images are published as
+#   X.Y.Z-beta.N, where N counts the commits since that release. Then the beta
+#   branch gets that version, so Home Assistant offers it to anyone who added
+#   the repository with #beta, and the draft release is pointed at a release
+#   commit: the pushed commit with X.Y.Z in every file that holds the version
+#   (.github/scripts/set-version.sh).
+# - Release published: its tag is such a release commit. The images are built
+#   from it and published as X.Y.Z. Then main gets the release commit and the
+#   release notes, and Supervisor offers the update.
+#
+# The images go out before any branch names their version, so Supervisor never
+# offers a version it cannot pull. A published image is never replaced: a
+# re-run leaves the images that exist alone. After a failed run, re-run its
+# failed jobs. A beta that fails leaves the draft release at the last beta that
+# was published, and a run for an older commit leaves the beta branch and the
+# draft release to the run for the newest one.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - proton_drive_bridge/**
+      - .github/workflows/release.yml
+      - .github/scripts/**
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to a pull request cancels its older run. Betas run one at a
+  # time, in order: GitHub replaces a waiting beta run with a newer one, which
+  # holds every change. Each release has a group of its own, so no other run
+  # replaces it while it waits.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'beta' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  prepare:
+    name: Decide the version
+    # Betas come from main, so a prerelease publishes nothing.
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_version: ${{ steps.version.outputs.release_version }}
+      channel: ${{ steps.version.outputs.channel }}
+      publish: ${{ steps.version.outputs.publish }}
+      notes: ${{ steps.draft.outputs.body }}
+      image: ${{ steps.manifest.outputs.image }}
+      arches: ${{ steps.manifest.outputs.arches }}
+      name: ${{ steps.manifest.outputs.name }}
+      description: ${{ steps.manifest.outputs.description }}
+      url: ${{ steps.manifest.outputs.url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history with the tags and main, to count the commits
+          # since the last release and to check where a release comes from.
+          fetch-depth: 0
+          persist-credentials: false
+      # yq is on the x64 runner image but not on the arm64 one, so the
+      # manifest is read here for every job.
+      - name: Read the app manifest
+        id: manifest
+        working-directory: proton_drive_bridge
+        run: |
+          version=$(yq '.version' config.yaml)
+          image=$(yq '.image' config.yaml)
+          arches=$(yq '.arch | sort | join(" ")' config.yaml)
+          name=$(yq '.name' config.yaml)
+          description=$(yq '.description' config.yaml)
+          url=$(yq '.url' config.yaml)
+          # Each value becomes one line of $GITHUB_OUTPUT, where a second line
+          # could set another output.
+          for value in "$image" "$name" "$description" "$url"; do
+            if [[ $value == *$'\n'* ]]; then
+              echo "::error file=proton_drive_bridge/config.yaml::Expected image, name, description and url on one line each"
+              exit 1
+            fi
+          done
+          if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=proton_drive_bridge/config.yaml::Expected version as major.minor.patch, got '$version'"
+            exit 1
+          fi
+          if [[ $image != ghcr.io/*"{arch}"* ]]; then
+            echo "::error file=proton_drive_bridge/config.yaml::Expected image as a ghcr.io name with {arch}, got '$image'"
+            exit 1
+          fi
+          # Supervisor pulls the image of its own architecture, so every
+          # architecture the app lists needs one.
+          if [ "$arches" != "aarch64 amd64" ]; then
+            echo "::error file=proton_drive_bridge/config.yaml::arch lists '$arches', but the build matrix in .github/workflows/release.yml builds 'aarch64 amd64'"
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "image=$image"
+            echo "arches=$arches"
+            echo "name=$name"
+            echo "description=$description"
+            echo "url=$url"
+          } >> "$GITHUB_OUTPUT"
+      - name: Propose the next release
+        id: draft
+        if: github.event_name == 'push'
+        uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+        with:
+          # Only works out the version and the release notes. The publish job
+          # updates the draft release once the beta is out.
+          dry-run: true
+      - name: Decide the version
+        id: version
+        env:
+          MANIFEST_VERSION: ${{ steps.manifest.outputs.version }}
+          PROPOSED_VERSION: ${{ steps.draft.outputs.resolved_version }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # newer A B: whether version A (major.minor.patch) is higher than B.
+          newer() {
+            [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+          }
+          case $GITHUB_EVENT_NAME in
+            pull_request)
+              # Built and checked as a build of the source; not published.
+              version=$MANIFEST_VERSION
+              release_version=$MANIFEST_VERSION
+              channel=beta
+              publish=false
+              ;;
+            push)
+              if [[ ! $PROPOSED_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::Release Drafter proposed the version '$PROPOSED_VERSION'. Expected major.minor.patch."
+                exit 1
+              fi
+              # Release Drafter counts from the last published release. Without
+              # one, it proposes a version older than the app.
+              if ! newer "$PROPOSED_VERSION" "$MANIFEST_VERSION"; then
+                echo "::error::Release Drafter proposes $PROPOSED_VERSION, which is not newer than the app version $MANIFEST_VERSION. Publish a release v$MANIFEST_VERSION for the commit that built $MANIFEST_VERSION, so that Release Drafter counts from there. Then re-run this workflow."
+                exit 1
+              fi
+              # The tag of the last release is a commit that main includes.
+              if last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD 2> /dev/null); then
+                count=$(git rev-list --count "$last..HEAD")
+              else
+                count=$(git rev-list --count HEAD)
+              fi
+              version=$PROPOSED_VERSION-beta.$count
+              release_version=$PROPOSED_VERSION
+              channel=beta
+              publish=true
+              ;;
+            release)
+              version=${TAG#v}
+              if [[ $TAG != v* || ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::Expected a release tag like v1.2.3, got '$TAG'"
+                exit 1
+              fi
+              # The draft release points at a release commit: a commit on top
+              # of main that holds the version in every file.
+              bash .github/scripts/set-version.sh "$version"
+              if ! git diff --quiet; then
+                git diff
+                echo "::error::$TAG tags commit ${GITHUB_SHA::7}, which does not hold version $version in every file. Publish the draft release that Release Drafter keeps, and keep its tag."
+                exit 1
+              fi
+              if ! git merge-base --is-ancestor HEAD^ origin/main; then
+                echo "::error::$TAG tags commit ${GITHUB_SHA::7}, which does not build on main. Publish the draft release that Release Drafter keeps."
+                exit 1
+              fi
+              release_version=$version
+              channel=stable
+              publish=true
+              ;;
+            *)
+              echo "::error::Unexpected event $GITHUB_EVENT_NAME"
+              exit 1
+              ;;
+          esac
+          echo "Version $version, channel $channel, publish: $publish"
+          {
+            echo "version=$version"
+            echo "release_version=$release_version"
+            echo "channel=$channel"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        # Each architecture builds on a native runner, so `bun install` runs
+        # without emulation.
+        include:
+          - arch: aarch64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      CHANNEL: ${{ needs.prepare.outputs.channel }}
+      PUBLISH: ${{ needs.prepare.outputs.publish }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        id: build
+        env:
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          PLATFORM: ${{ matrix.platform }}
+          APP_NAME: ${{ needs.prepare.outputs.name }}
+          APP_DESCRIPTION: ${{ needs.prepare.outputs.description }}
+          APP_URL: ${{ needs.prepare.outputs.url }}
+        run: |
+          tag=${IMAGE//\{arch\}/$ARCH}:$VERSION
+          # The build arguments identify the build in the app log, on
+          # /api/v1/health and to Proton (app/src/config.ts). Only a build that
+          # is published passes its version; any other build reports the
+          # version in the source and the beta channel. The io.hass labels are
+          # the ones Supervisor sets on an app it builds itself.
+          if [ "$PUBLISH" = true ]; then build_version=$VERSION; else build_version=; fi
+          docker build proton_drive_bridge \
+            --platform "$PLATFORM" \
+            --tag "$tag" \
+            --build-arg BRIDGE_BUILD_REPOSITORY="$GITHUB_REPOSITORY" \
+            --build-arg BRIDGE_BUILD_VERSION="$build_version" \
+            --build-arg BRIDGE_BUILD_COMMIT="$GITHUB_SHA" \
+            --label io.hass.type=app \
+            --label io.hass.version="$VERSION" \
+            --label io.hass.arch="$ARCH" \
+            --label io.hass.name="$APP_NAME" \
+            --label io.hass.description="$APP_DESCRIPTION" \
+            --label io.hass.url="$APP_URL" \
+            --label org.opencontainers.image.version="$VERSION" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Check that the app starts and reports its version
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          # Without a network the bridge cannot reach Proton; it only has to start.
+          container=$(docker run --detach --network none "$TAG")
+          trap 'docker rm --force "$container" > /dev/null' EXIT
+          for _ in $(seq 30); do
+            if docker exec "$container" wget -q -O /dev/null http://127.0.0.1:8099/api/v1/health; then
+              break
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          health=$(docker exec "$container" wget -q -O - http://127.0.0.1:8099/api/v1/health)
+          echo "$health"
+          reported=$(sed -n 's/.*"version":"\([^"]*\)".*/\1/p' <<< "$health")
+          if [ "$reported" != "$VERSION" ]; then
+            echo "::error::Expected the app to report version $VERSION, got '$reported'"
+            exit 1
+          fi
+          expected="@${VERSION%%-*}-$CHANNEL+${GITHUB_SHA::7}"
+          reported=$(docker logs "$container" 2>&1 | sed -n 's/.*App version reported to Proton: //p')
+          if [[ $reported != external-drive-*"$expected" ]]; then
+            echo "::error::Expected an app version for Proton ending in $expected, got '$reported'"
+            exit 1
+          fi
+      # Publishing with the workflow's GITHUB_TOKEN links the packages to this
+      # repository, so no GitHub App token or personal access token is needed.
+      - name: Push the image
+        if: needs.prepare.outputs.publish == 'true'
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # A published image is never replaced, so a re-run after a partial
+          # failure only pushes what is missing.
+          if existing=$(docker buildx imagetools inspect "$TAG" 2>&1); then
+            echo "::notice::$TAG is already published and stays as it is"
+          elif [[ $existing == *"not found"* ]]; then
+            docker push "$TAG"
+          else
+            echo "$existing"
+            echo "::error::Could not check whether $TAG is already published"
+            exit 1
+          fi
+
+  publish:
+    name: Publish ${{ needs.prepare.outputs.version }}
+    needs: [prepare, build]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # Pushes the beta branch or main, and updates the draft release.
+      contents: write
+      pull-requests: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.release_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
+          fetch-depth: 0
+          # The workflow token pushes the commits below. Pushes made with it
+          # start no workflow runs.
+          persist-credentials: true
+      - name: Set the commit author
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Publish the beta branch
+        id: beta
+        if: github.event_name == 'push'
+        env:
+          NOTES: ${{ needs.prepare.outputs.notes }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A run for an older commit, such as a re-run, leaves the beta branch
+          # and the draft release to the run for the newest one.
+          git fetch --quiet origin main
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "::notice::main has moved on from ${GITHUB_SHA::7}. The run for the newer commit publishes the beta branch and the draft release."
+            echo "draft=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The release commit: the pushed commit with the next version in
+          # every file that holds it. The draft release points at it.
+          bash .github/scripts/set-version.sh "$RELEASE_VERSION"
+          git commit --all --quiet --message "chore(release): $RELEASE_VERSION"
+          echo "release_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # The beta branch: the release commit with the beta version and the
+          # notes of the draft release.
+          bash .github/scripts/set-version.sh "$VERSION"
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          bash .github/scripts/add-release-notes.sh "$VERSION" "$RUNNER_TEMP/notes.md"
+          git commit --all --quiet --message "chore(beta): $VERSION"
+          git push --force origin HEAD:refs/heads/beta
+          echo "::notice::Published $VERSION. Home Assistant offers it from the repository URL with #beta."
+          # A release published since the prepare job ran may already have
+          # this version. The next push drafts the release after it.
+          if [ "$(gh release view "v$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null)" = false ]; then
+            echo "::notice::v$RELEASE_VERSION is released already, so the draft release stays as it is."
+            echo "draft=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "draft=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Point the draft release at the release commit
+        if: steps.beta.outputs.draft == 'true'
+        uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+        with:
+          commitish: ${{ steps.beta.outputs.release_commit }}
+          # The version the release commit holds, also when a release was
+          # published after the prepare job worked it out.
+          version: ${{ needs.prepare.outputs.release_version }}
+      - name: Add the release to main
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          NOTES: ${{ github.event.release.body }}
+        run: |
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          # GITHUB_SHA is the tagged release commit. Tried again when main
+          # moves on during the update.
+          for attempt in 1 2 3; do
+            git fetch --quiet origin main
+            git checkout --quiet -B main origin/main
+            current=$(sed -n 's/^version: //p' proton_drive_bridge/config.yaml)
+            if [ "$current" != "$RELEASE_VERSION" ] && [ "$(printf '%s\n%s\n' "$current" "$RELEASE_VERSION" | sort -V | tail -n 1)" = "$current" ]; then
+              echo "::warning::main holds the newer version $current and keeps it"
+              exit 0
+            fi
+            if git merge-base --is-ancestor "$GITHUB_SHA" HEAD; then
+              echo "main already has the release commit"
+            elif git merge-base --is-ancestor HEAD "$GITHUB_SHA"; then
+              git merge --ff-only --quiet "$GITHUB_SHA"
+            else
+              # The release commit only changes the version lines. Where main
+              # changed them too, the version of this release wins.
+              git merge --no-ff --quiet -X theirs --message "chore(release): merge $TAG" "$GITHUB_SHA"
+            fi
+            bash .github/scripts/add-release-notes.sh "$RELEASE_VERSION" "$RUNNER_TEMP/notes.md"
+            if ! git diff --quiet; then
+              git commit --all --quiet --message "docs(changelog): add the release notes of $RELEASE_VERSION"
+            fi
+            if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+              echo "main is up to date"
+              exit 0
+            fi
+            if git push origin HEAD:refs/heads/main; then
+              echo "::notice::main holds $RELEASE_VERSION. Supervisor offers the update when it next reloads the app store."
+              exit 0
+            fi
+            echo "main moved on during attempt $attempt; trying again"
+          done
+          echo "::error::Could not add $TAG to main"
+          exit 1

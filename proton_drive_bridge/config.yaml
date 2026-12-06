@@ -1,10 +1,12 @@
 name: Proton Drive Bridge (unofficial)
+# The last release. The release workflow sets it (CONTRIBUTING.md, "Releases
+# and betas"); do not change it in a pull request.
 version: 0.2.0
 slug: proton_drive_bridge
 description: Generic Proton Drive file store for Home Assistant integrations, built on the official Proton Drive SDK
 url: https://github.com/brianveltman/home-assistant-proton-drive
 # Supervisor pulls this image, tagged with the version above, instead of
-# building the app. .github/workflows/image.yml publishes it. A local copy of
+# building the app. .github/workflows/release.yml publishes it. A local copy of
 # the app that leaves out this line is built from its source (TESTING.md).
 image: "ghcr.io/brianveltman/{arch}-proton-drive-bridge"
 arch:

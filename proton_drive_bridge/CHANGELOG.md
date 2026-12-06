@@ -1,5 +1,11 @@
 # Changelog
 
+<!--
+  The release workflow adds the notes of each GitHub release here
+  (.github/scripts/add-release-notes.sh). Write the notes in the draft release
+  instead of in this file.
+-->
+
 ## 0.2.0
 
 - The app is installed from a prebuilt image (`ghcr.io/brianveltman/{arch}-proton-drive-bridge`) instead of being built on your device, so installing and updating it is faster.

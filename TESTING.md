@@ -42,6 +42,10 @@ These steps target **Home Assistant OS / Supervised** (which can run apps). On o
 installations the bridge runs as a plain container instead — see
 [Running outside Home Assistant](proton_drive_bridge/DOCS.md#running-outside-home-assistant-advanced).
 
+A change merged to `main` is published as a beta. To test that build before you publish
+the release, install the beta app instead of local files (see
+[Beta versions](proton_drive_bridge/DOCS.md#beta-versions)).
+
 ### 1. Package the two parts
 
 From the repository root:
@@ -127,7 +131,6 @@ The bridge is a plain container, so you can exercise the Proton path on any mach
 ```bash
 cd proton_drive_bridge
 docker build -t proton-drive-bridge \
-  --build-arg BRIDGE_BUILD_BRANCH="$(git branch --show-current)" \
   --build-arg BRIDGE_BUILD_COMMIT="$(git rev-parse HEAD)" .
 docker run --rm -p 8099:8099 \
   -v "$PWD/app/data":/data proton-drive-bridge

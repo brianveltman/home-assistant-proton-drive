@@ -1,6 +1,11 @@
 import { readFile } from 'node:fs/promises';
 
-/** Keep equal to `version` in package.json and in the app manifest (config.yaml); a test checks this. */
+/**
+ * The version in the source: on main, the last release. The release workflow
+ * sets it, together with `version` in package.json and in the app manifest
+ * (config.yaml); a test checks that the three agree. A published build
+ * reports the version it was published as instead (see `buildVersion`).
+ */
 export const BRIDGE_VERSION = '0.2.0';
 
 /** GitHub repository (`owner/name`) a build reports when its build arguments do not name one. */
@@ -29,6 +34,8 @@ export interface BridgeConfig {
     permanentlyDelete: boolean;
     protonBaseUrl: string;
     protonAccountUrl: string;
+    /** Version of this build, such as `0.3.0` or `0.3.0-beta.4`; see `buildVersion`. */
+    version: string;
     /** Value of the `x-pm-appversion` header; see `protonAppVersion`. */
     appVersion: string;
     /** Present when running as a Home Assistant add-on with `hassio_api: true`. */
@@ -65,6 +72,12 @@ export async function loadConfig(
     const permanentlyDelete = parseBoolean(firstDefined(env.BRIDGE_PERMANENTLY_DELETE, options.permanently_delete), true);
     const port = parsePort(env.BRIDGE_PORT ?? '8099');
     const protonBaseUrl = stripProtocol(env.PROTON_DRIVE_BASE_URL || 'drive-api.proton.me');
+    const build: BuildInfo = {
+        repository: env.BRIDGE_BUILD_REPOSITORY || DEFAULT_BUILD_REPOSITORY,
+        version: env.BRIDGE_BUILD_VERSION || undefined,
+        commit: env.BRIDGE_BUILD_COMMIT || undefined,
+    };
+    const version = buildVersion(build);
 
     return {
         configuredApiToken,
@@ -75,11 +88,8 @@ export async function loadConfig(
         permanentlyDelete,
         protonBaseUrl,
         protonAccountUrl: stripProtocol(env.PROTON_ACCOUNT_URL || accountUrlFromBaseUrl(protonBaseUrl)),
-        appVersion: protonAppVersion({
-            repository: env.BRIDGE_BUILD_REPOSITORY || DEFAULT_BUILD_REPOSITORY,
-            branch: env.BRIDGE_BUILD_BRANCH || undefined,
-            commit: env.BRIDGE_BUILD_COMMIT || undefined,
-        }),
+        version,
+        appVersion: protonAppVersion(build, version),
         supervisorToken: env.SUPERVISOR_TOKEN || undefined,
         discoveryHost: env.BRIDGE_DISCOVERY_HOST || undefined,
     };
@@ -89,32 +99,50 @@ export async function loadConfig(
 interface BuildInfo {
     /** GitHub repository as `owner/name`. */
     repository: string;
-    /** Branch the build was made from, when the build passes it. */
-    branch?: string;
+    /** Version the build is published as, when the build passes it. */
+    version?: string;
     /** Commit the build was made from, when the build passes it. */
     commit?: string;
+}
+
+/** A release version (`1.2.3`) or a beta version (`1.2.3-beta.4`). */
+const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-beta\.\d+)?$/;
+
+/**
+ * The version of this build: the version it is published as, or the version
+ * in the source for a build that does not pass one, such as a local build.
+ */
+function buildVersion(build: BuildInfo): string {
+    const version = build.version ?? BRIDGE_VERSION;
+    if (!VERSION_PATTERN.test(version)) {
+        throw new ConfigError(`Invalid build version "${version}". Expected major.minor.patch, optionally followed by -beta.<number>.`);
+    }
+    return version;
 }
 
 /**
  * Value of the `x-pm-appversion` header. Proton requires third-party clients
  * to identify their build honestly as
  * `external-drive-{name}@{semver}-{channel}+{suffix}`, with a name of
- * lowercase letters and underscores and, optionally, a short commit hash as
- * the suffix. See https://github.com/ProtonDriveApps/sdk#operational-requirements
+ * lowercase letters and underscores, a semver of major.minor.patch, a channel
+ * of `stable`, `beta` or `alpha` and, optionally, a short commit hash as the
+ * suffix. See https://github.com/ProtonDriveApps/sdk#operational-requirements
  *
- * The bridge sends `external-drive-{owner}_{repository}@{version}-{channel}+{commit}`.
- * The channel is `stable` for a build of the main branch and `beta` for any
- * other build, which includes a build that does not pass its branch. The
- * commit is left out when the build does not pass it.
+ * The bridge sends `external-drive-{owner}_{repository}@{major.minor.patch}-{channel}+{commit}`.
+ * The channel is `stable` for a build published as a release version and
+ * `beta` for a beta version and for a build that does not pass its version.
+ * The commit is left out when the build does not pass it.
  */
-function protonAppVersion(build: BuildInfo): string {
+function protonAppVersion(build: BuildInfo, version: string): string {
     const parts = build.repository.split('/');
     if (parts.length !== 2 || parts.includes('')) {
         throw new ConfigError(`Invalid build repository "${build.repository}". Expected "owner/name".`);
     }
     const name = parts.map(appNamePart).join('_');
-    const channel = build.branch?.replace(/^refs\/heads\//, '') === 'main' ? 'stable' : 'beta';
-    const appVersion = `external-drive-${name}@${BRIDGE_VERSION}-${channel}`;
+    // `version` matches VERSION_PATTERN, so the part before a hyphen is major.minor.patch.
+    const [release] = version.split('-');
+    const channel = build.version !== undefined && release === version ? 'stable' : 'beta';
+    const appVersion = `external-drive-${name}@${release}-${channel}`;
     if (build.commit === undefined) {
         return appVersion;
     }
