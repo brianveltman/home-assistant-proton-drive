@@ -23,9 +23,14 @@ permanently_delete: true
 
 ## Setup
 
+This app only runs the bridge. Home Assistant uses it through the **Proton Drive Backup** integration, which you install separately, from the Marketplace (HACS before Home Assistant 2026.11).
+
 1. Start the app. It creates its API token on the first start.
-2. Home Assistant discovers the app and offers to set up the **Proton Drive Backup** integration. Accept it (or add the integration manually and enter the bridge URL and the `api_token` value from the app's **Configuration** tab).
-3. Sign in to Proton in your browser when prompted, and pick the folder for backups.
+2. Install the integration: [open it in the Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=brianveltman&repository=home-assistant-proton-drive&category=integration), or go to **Settings → Marketplace**, select **Add from link** and enter `https://github.com/brianveltman/home-assistant-proton-drive`. Then install **Proton Drive Backup (unofficial)**. The repository is not in the Marketplace catalog yet, so adding it needs a GitHub connection, which the Marketplace asks you to set up.
+3. Restart Home Assistant. A repair under **Settings → System → Repairs** reminds you and can restart it for you.
+4. Home Assistant finds this app and offers to set up **Proton Drive** under **Settings → Devices & services**, with the bridge address and API token filled in. Select it, sign in to Proton in your browser when prompted, and pick the folder for backups.
+
+Without the offer, add the integration by hand with **Add integration → Proton Drive (unofficial)**: enter the bridge URL from the app log (`Announced bridge at http://…:8099`) and the `api_token` value from the app's **Configuration** tab.
 
 ## Replacing the API token
 
@@ -73,10 +78,16 @@ If you back up the data directory yourself, leave out the files whose name start
 
 ## Beta versions
 
-Every change is published as a beta before it is released. A beta such as `0.3.0-beta.2` is a preview of release 0.3.0. To try betas, add `https://github.com/brianveltman/home-assistant-proton-drive#beta` as a repository in the app store and install **Proton Drive Bridge beta (unofficial)**. It is a separate app next to the stable one, with its own Proton sign-ins and API token, and Home Assistant discovers it the same way. A beta can have bugs that the release fixes; please report them on [GitHub](https://github.com/brianveltman/home-assistant-proton-drive/issues).
+Every change is published as a beta of the app and of the integration before it is released. A beta such as `0.3.1-beta.2` is a preview of release 0.3.1. Use the betas of the two parts together:
+
+- **App:** add `https://github.com/brianveltman/home-assistant-proton-drive#beta` as a repository in the app store ([add it to your Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fbrianveltman%2Fhome-assistant-proton-drive%23beta)) and install **Proton Drive Bridge beta (unofficial)**. It is a separate app next to the stable one, with its own Proton sign-ins and API token, and Home Assistant discovers it the same way.
+- **Integration:** go to **Settings → Devices & services → Marketplace** and open the device of this repository. Enable its **Pre-release** entity, which is disabled by default, and turn the switch on. The Marketplace then offers the newest beta as an update; restart Home Assistant after installing it. HACS, before Home Assistant 2026.11, has the same switch. Turn it off to get only releases again.
+
+A beta can have bugs that the release fixes; please report them on [GitHub](https://github.com/brianveltman/home-assistant-proton-drive/issues).
 
 ## Troubleshooting
 
+- **Home Assistant does not offer to set up Proton Drive.** The app log line `Announced bridge at http://…:8099 to Home Assistant` shows that the app reached Home Assistant. If the Home Assistant log (**Settings → System → Logs**) then says `Cannot find integration proton_drive`, the integration is not installed: install it (see [Setup](#setup)) and restart Home Assistant. If you ignored the offer before, show the ignored integrations on **Settings → Devices & services** and stop ignoring it. A Proton Drive entry that already exists for this app gets a new API token without a new offer.
 - **The integration says it cannot connect.** Check the app is running and that the URL matches the app's address and the token matches `api_token` on the app's **Configuration** tab.
 - **The integration asks to re-authenticate.** The Proton session expired or was revoked, or the app was restored from a backup or reinstalled and no longer has it. Open the integration and follow the sign-in prompt again.
 - **Uploads fail with a rate-limit error.** Proton applies the same rate limits to third-party clients as to its own apps. Avoid running many simultaneous backups to Proton Drive.

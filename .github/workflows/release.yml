@@ -13,10 +13,20 @@ name: Release
 #   branch gets that version, so Home Assistant offers it to anyone who added
 #   the repository with #beta, and the draft release is pointed at a release
 #   commit: the pushed commit with X.Y.Z in every file that holds the version
-#   (.github/scripts/set-version.sh).
+#   (.github/scripts/set-version.sh). Last, the commit of the beta branch is
+#   published as the pre-release vX.Y.Z-beta.N. The Marketplace (HACS before
+#   Home Assistant 2026.11) offers it to users who turn on the Pre-release
+#   switch of the repository.
 # - Release published: its tag is such a release commit. The images are built
 #   from it and published as X.Y.Z. Then main gets the release commit and the
-#   release notes, and Supervisor offers the update.
+#   release notes, Supervisor offers the update, and the pre-releases of its
+#   betas are deleted.
+#
+# The Marketplace reads the newest 30 releases, ordered by the date of the
+# commit each one tags, and offers the first pre-release above the newest
+# release without comparing versions. So only the newest beta keeps its
+# pre-release, and a release deletes the pre-releases of its betas, which tag
+# commits made after its release commit.
 #
 # The images go out before any branch names their version, so Supervisor never
 # offers a version it cannot pull. A published image is never replaced: a
@@ -318,7 +328,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      # Pushes the beta branch or main, and updates the draft release.
+      # Pushes the beta branch or main, updates the draft release, and
+      # publishes and deletes the pre-releases of betas.
       contents: write
       pull-requests: read
     env:
@@ -363,6 +374,7 @@ jobs:
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
           bash .github/scripts/add-release-notes.sh "$VERSION" "$RUNNER_TEMP/notes.md"
           git commit --all --quiet --message "chore(beta): $VERSION"
+          echo "beta_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git push --force origin HEAD:refs/heads/beta
           echo "::notice::Published $VERSION. Home Assistant offers it from the repository URL with #beta."
           # A release published since the prepare job ran may already have
@@ -381,6 +393,40 @@ jobs:
           # The version the release commit holds, also when a release was
           # published after the prepare job worked it out.
           version: ${{ needs.prepare.outputs.release_version }}
+      # Only for the newest beta of a release that is not out yet (the beta
+      # step above decides), so no pre-release tags a commit after its release.
+      - name: Publish the beta as a pre-release
+        if: steps.beta.outputs.draft == 'true'
+        env:
+          NOTES: ${{ needs.prepare.outputs.notes }}
+          BETA_COMMIT: ${{ steps.beta.outputs.beta_commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v$VERSION
+          # A re-run finds its pre-release published; a published release
+          # never changes.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "::notice::$tag is published already and stays as it is"
+          else
+            {
+              echo "A beta of v$RELEASE_VERSION, with these changes since the last release:"
+              echo
+              printf '%s\n' "$NOTES"
+            } > "$RUNNER_TEMP/beta-notes.md"
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$BETA_COMMIT" \
+              --title "$tag" --notes-file "$RUNNER_TEMP/beta-notes.md" --prerelease --latest=false
+            echo "::notice::Published the pre-release $tag. The Marketplace offers it to users who turn on the Pre-release switch of the repository."
+          fi
+          # The pre-releases of older betas go, with their tags. A beta version
+          # is never built again, so their tag names are not needed again.
+          prereleases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName')
+          for old in $prereleases; do
+            if [[ $old =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ && $old != "$tag" ]]; then
+              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+              echo "Deleted the pre-release $old of an older beta"
+            fi
+          done
       - name: Add the release to main
         if: github.event_name == 'release'
         env:
@@ -423,3 +469,19 @@ jobs:
           done
           echo "::error::Could not add $TAG to main"
           exit 1
+      # The betas of this release tag commits made after its release commit, so
+      # the Marketplace would offer the newest of them above the release. The
+      # next beta deletes whatever is left here.
+      - name: Delete the pre-releases of its betas
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prereleases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName')
+          for old in $prereleases; do
+            if [[ $old =~ ^v[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ && $old == "v$RELEASE_VERSION-beta."* ]]; then
+              gh release delete "$old" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+              echo "Deleted the pre-release $old"
+            fi
+          done

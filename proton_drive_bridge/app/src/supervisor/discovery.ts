@@ -42,5 +42,11 @@ export async function publishDiscovery(config: BridgeConfig, apiToken: string, l
         return false;
     }
     logger.info(`Announced bridge at http://${host}:${config.port} to Home Assistant`);
+    // Installing the app does not install the integration, and without it
+    // Home Assistant drops the announcement (DOCS.md, "Setup").
+    logger.info(
+        'To set it up, Home Assistant needs the Proton Drive integration from the Marketplace ' +
+            '(HACS before Home Assistant 2026.11), and a restart after installing it',
+    );
     return true;
 }

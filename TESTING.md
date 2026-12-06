@@ -42,8 +42,10 @@ These steps target **Home Assistant OS / Supervised** (which can run apps). On o
 installations the bridge runs as a plain container instead — see
 [Running outside Home Assistant](proton_drive_bridge/DOCS.md#running-outside-home-assistant-advanced).
 
-A change merged to `main` is published as a beta. To test that build before you publish
-the release, install the beta app instead of local files (see
+A change merged to `main` is published as a beta: the app on the `beta` branch, and the
+integration as a GitHub pre-release. To test that build before you publish the release,
+install the beta app and turn on the integration's **Pre-release** switch in the
+Marketplace instead of using local files (see
 [Beta versions](proton_drive_bridge/DOCS.md#beta-versions)).
 
 ### 1. Package the two parts
