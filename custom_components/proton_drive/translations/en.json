@@ -17,9 +17,16 @@
         "title": "Proton Drive Bridge discovered",
         "description": "Set up Proton Drive Backup using the {addon} app?\n\nThis is a third-party application not officially supported by Proton."
       },
+      "pick_bridge": {
+        "title": "Choose a bridge",
+        "description": "Your backup agents use more than one Proton Drive Bridge. Choose the bridge for the new agent, or connect to a different one.\n\nThis is a third-party application not officially supported by Proton.",
+        "data": {
+          "bridge": "Bridge"
+        }
+      },
       "pick_session": {
         "title": "Choose a Proton account",
-        "description": "Reuse a Proton account you already signed in on this bridge, or sign in to a new one. Several backup agents can share one account; it stays signed in until the last agent using it is removed.\n\nThis is a third-party application not officially supported by Proton.",
+        "description": "Reuse a Proton account already signed in on the bridge at `{url}`, or sign in to a new one. Several backup agents can share one account; it stays signed in until the last agent using it is removed.\n\nThis is a third-party application not officially supported by Proton.",
         "data": {
           "session": "Proton account"
         }

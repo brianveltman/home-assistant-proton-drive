@@ -30,6 +30,8 @@ This app only runs the bridge. Home Assistant uses it through the **Proton Drive
 3. Restart Home Assistant. A repair under **Settings → System → Repairs** reminds you and can restart it for you.
 4. Home Assistant finds this app and offers to set up **Proton Drive** under **Settings → Devices & services**, with the bridge address and API token filled in. Select it, sign in to Proton in your browser when prompted, and pick the folder for backups.
 
+To back up to another Proton account or folder as well, open the integration under **Settings → Devices & services** and select **Add service**. It connects to this app again without asking for the address and token, so you only choose the account and the folder.
+
 Without the offer, add the integration by hand with **Add integration → Proton Drive (unofficial)**: enter the bridge URL from the app log (`Announced bridge at http://…:8099`) and the `api_token` value from the app's **Configuration** tab.
 
 ## Replacing the API token

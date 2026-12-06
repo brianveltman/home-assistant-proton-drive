@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import AsyncMock
 
 from aiohttp import ClientConnectionError
@@ -9,7 +10,12 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.proton_drive.config_flow import CONF_PICK_SESSION, NEW_SESSION
+from custom_components.proton_drive.config_flow import (
+    CONF_PICK_BRIDGE,
+    CONF_PICK_SESSION,
+    NEW_SESSION,
+    OTHER_BRIDGE,
+)
 from custom_components.proton_drive.const import (
     CONF_ACCOUNT_EMAIL,
     CONF_ACCOUNT_ID,
@@ -19,6 +25,7 @@ from custom_components.proton_drive.const import (
     DOMAIN,
 )
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
@@ -40,16 +47,51 @@ from .conftest import (
 
 pytestmark = pytest.mark.usefixtures("mock_setup_entry")
 
+# A second bridge, for agents that do not all use the same one.
+OTHER_BRIDGE_URL = "http://other-bridge.local:8099"
+OTHER_API = f"{OTHER_BRIDGE_URL}/api/v1"
+OTHER_API_TOKEN = "other-api-token"
+OTHER_SESSION_ID = "sess-other-1"
 
-def _mock_health(aioclient_mock: AiohttpClientMocker) -> None:
-    aioclient_mock.get(f"{API}/health", json={"status": "ok", "version": "0.1.0"})
+
+def _mock_health(aioclient_mock: AiohttpClientMocker, api: str = API) -> None:
+    aioclient_mock.get(f"{api}/health", json={"status": "ok", "version": "0.1.0"})
 
 
 def _mock_sessions(
-    aioclient_mock: AiohttpClientMocker, sessions: list[dict] | None = None
+    aioclient_mock: AiohttpClientMocker, sessions: list[dict] | None = None, api: str = API
 ) -> None:
     """Mock the bridge's list of existing sessions (empty by default)."""
-    aioclient_mock.get(f"{API}/sessions", json={"sessions": sessions or []})
+    aioclient_mock.get(f"{api}/sessions", json={"sessions": sessions or []})
+
+
+def _select_values(result: dict[str, Any], field: str) -> list[str]:
+    """Return the values a select field of the form offers, in order."""
+    selector = result["data_schema"].schema[field]
+    return [option["value"] for option in selector.config["options"]]
+
+
+def _suggested_values(result: dict[str, Any]) -> dict[str, Any]:
+    """Return the values the form's fields are filled in with."""
+    return {
+        str(key): key.description["suggested_value"]
+        for key in result["data_schema"].schema
+        if key.description and "suggested_value" in key.description
+    }
+
+
+def _add_agent_on_other_bridge(hass: HomeAssistant, mock_config_entry: MockConfigEntry) -> None:
+    """Add an agent on the second bridge next to the one on the first."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Other bridge",
+        data={
+            **mock_config_entry.data,
+            CONF_URL: OTHER_BRIDGE_URL,
+            CONF_API_TOKEN: OTHER_API_TOKEN,
+            CONF_SESSION_ID: OTHER_SESSION_ID,
+        },
+    ).add_to_hass(hass)
 
 
 def _mock_sign_in(
@@ -242,20 +284,25 @@ async def test_user_flow_sign_in_failed_then_retry(
     assert result["step_id"] == "details"
 
 
-async def test_user_flow_same_bridge_allows_another_agent(
+async def test_user_flow_reuses_bridge_of_existing_agent(
     hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
 ) -> None:
-    """Test a second agent can be added on an already-configured bridge."""
+    """Test another agent is added on the existing agent's bridge without asking for it."""
     mock_config_entry.add_to_hass(hass)
     _mock_health(aioclient_mock)
-    _mock_sessions(aioclient_mock)
-    _mock_sign_in(aioclient_mock)
+    _mock_sessions(aioclient_mock, [{"session_id": SESSION_ID, "account": ACCOUNT}])
+    _mock_sign_in(aioclient_mock, account=OTHER_ACCOUNT)
 
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pick_session"
+    assert result["description_placeholders"] == {"url": BRIDGE_URL}
+    assert _select_values(result, CONF_PICK_SESSION) == [SESSION_ID, NEW_SESSION, OTHER_BRIDGE]
+
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+        result["flow_id"], {CONF_PICK_SESSION: NEW_SESSION}
     )
     result = await _finish_sign_in(hass, result)
     assert result["step_id"] == "details"
@@ -263,7 +310,200 @@ async def test_user_flow_same_bridge_allows_another_agent(
         result["flow_id"], {CONF_NAME: "Second", CONF_FOLDER: "Backups"}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_SESSION_ID] == SIGN_IN_SESSION_ID
+    assert result["data"] == {
+        CONF_URL: BRIDGE_URL,
+        CONF_API_TOKEN: API_TOKEN,
+        CONF_SESSION_ID: SIGN_IN_SESSION_ID,
+        CONF_FOLDER: "Backups",
+        CONF_ACCOUNT_ID: OTHER_ACCOUNT["uid"],
+        CONF_ACCOUNT_EMAIL: OTHER_ACCOUNT["email"],
+    }
+    # Every request went to the bridge with the existing agent's token.
+    assert {call[3]["Authorization"] for call in aioclient_mock.mock_calls} == {
+        f"Bearer {API_TOKEN}"
+    }
+
+
+async def test_user_flow_existing_agent_connect_to_other_bridge(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test an agent can still be added on a bridge the existing agents do not use."""
+    mock_config_entry.add_to_hass(hass)
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock)
+    _mock_health(aioclient_mock, OTHER_API)
+    _mock_sessions(
+        aioclient_mock, [{"session_id": OTHER_SESSION_ID, "account": OTHER_ACCOUNT}], OTHER_API
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    # No session to reuse, but the choice is still shown to offer a different bridge.
+    assert result["step_id"] == "pick_session"
+    assert _select_values(result, CONF_PICK_SESSION) == [NEW_SESSION, OTHER_BRIDGE]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PICK_SESSION: OTHER_BRIDGE}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert _suggested_values(result) == {}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: OTHER_BRIDGE_URL, CONF_API_TOKEN: OTHER_API_TOKEN}
+    )
+    assert result["step_id"] == "pick_session"
+    assert result["description_placeholders"] == {"url": OTHER_BRIDGE_URL}
+    # This bridge was entered by hand, so there is no other one to offer.
+    assert _select_values(result, CONF_PICK_SESSION) == [OTHER_SESSION_ID, NEW_SESSION]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PICK_SESSION: OTHER_SESSION_ID}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: "Other", CONF_FOLDER: "Backups"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_URL] == OTHER_BRIDGE_URL
+    assert result["data"][CONF_API_TOKEN] == OTHER_API_TOKEN
+    assert result["data"][CONF_SESSION_ID] == OTHER_SESSION_ID
+
+
+@pytest.mark.parametrize(
+    ("health", "errors"),
+    [
+        (
+            {"status": 403, "json": bridge_error("invalid_api_token", "bad")},
+            {CONF_API_TOKEN: "invalid_api_token"},
+        ),
+        ({"exc": ClientConnectionError()}, {"base": "cannot_connect"}),
+    ],
+)
+async def test_user_flow_existing_agent_bridge_fails(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_config_entry: MockConfigEntry,
+    health: dict[str, Any],
+    errors: dict[str, str],
+) -> None:
+    """Test the stored bridge details are asked for, filled in, when they no longer work."""
+    mock_config_entry.add_to_hass(hass)
+    aioclient_mock.get(f"{API}/health", **health)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert result["errors"] == errors
+    assert _suggested_values(result) == {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+
+    aioclient_mock.clear_requests()
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock)
+    _mock_sign_in(aioclient_mock)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: "new-token"}
+    )
+    result = await _finish_sign_in(hass, result)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: "Second", CONF_FOLDER: "Backups"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_API_TOKEN] == "new-token"
+
+
+async def test_user_flow_pick_bridge(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test choosing between the bridges of the existing agents."""
+    mock_config_entry.add_to_hass(hass)
+    _add_agent_on_other_bridge(hass, mock_config_entry)
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock, [{"session_id": SESSION_ID, "account": ACCOUNT}])
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "pick_bridge"
+    *bridges, last = _select_values(result, CONF_PICK_BRIDGE)
+    assert sorted(bridges) == sorted([BRIDGE_URL, OTHER_BRIDGE_URL])
+    assert last == OTHER_BRIDGE
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PICK_BRIDGE: BRIDGE_URL}
+    )
+    assert result["step_id"] == "pick_session"
+    assert result["description_placeholders"] == {"url": BRIDGE_URL}
+    # The bridge was just chosen, so the account choice does not offer another one.
+    assert _select_values(result, CONF_PICK_SESSION) == [SESSION_ID, NEW_SESSION]
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PICK_SESSION: SESSION_ID}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: "Shared", CONF_FOLDER: "Backups"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_URL] == BRIDGE_URL
+    assert result["data"][CONF_API_TOKEN] == API_TOKEN
+    assert result["data"][CONF_SESSION_ID] == SESSION_ID
+
+
+async def test_user_flow_pick_bridge_connect_to_other_bridge(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test the bridge choice also leads to entering a different bridge."""
+    mock_config_entry.add_to_hass(hass)
+    _add_agent_on_other_bridge(hass, mock_config_entry)
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["step_id"] == "pick_bridge"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PICK_BRIDGE: OTHER_BRIDGE}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "user"
+    assert _suggested_values(result) == {}
+
+
+async def test_user_flow_reuses_token_of_loaded_agent(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test a loaded agent's token wins when the agents of one bridge hold different ones."""
+    loaded = MockConfigEntry(
+        domain=DOMAIN,
+        title="Loaded",
+        data=mock_config_entry.data,
+        state=ConfigEntryState.LOADED,
+    )
+    loaded.add_to_hass(hass)
+    # Newer, but its token was rejected at setup.
+    MockConfigEntry(
+        domain=DOMAIN,
+        title="Stale",
+        data={**mock_config_entry.data, CONF_API_TOKEN: "stale-token"},
+        state=ConfigEntryState.SETUP_ERROR,
+    ).add_to_hass(hass)
+    _mock_health(aioclient_mock)
+    _mock_sessions(aioclient_mock, [{"session_id": SESSION_ID, "account": ACCOUNT}])
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["step_id"] == "pick_session"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PICK_SESSION: SESSION_ID}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_NAME: "Third", CONF_FOLDER: "Backups"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_API_TOKEN] == API_TOKEN
 
 
 async def test_user_flow_reuse_existing_session(
@@ -359,14 +599,22 @@ async def test_user_flow_abandoned_after_sign_in_discards_session(
 SIGN_IN_STATUS_URL = f"{API}/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}"
 
 
-async def _abandon_during_sign_in(hass: HomeAssistant) -> None:
-    """Start a sign-in and close the flow before it has polled the bridge."""
+async def _abandon_during_sign_in(hass: HomeAssistant, *, agent_exists: bool = False) -> None:
+    """Start a sign-in and close the flow before it has polled the bridge.
+
+    With an agent on the bridge the flow reuses its bridge, so the sign-in is
+    chosen instead of entering the bridge.
+    """
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_USER}
     )
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
-    )
+    if agent_exists:
+        assert result["step_id"] == "pick_session"
+        user_input = {CONF_PICK_SESSION: NEW_SESSION}
+    else:
+        assert result["step_id"] == "user"
+        user_input = {CONF_URL: BRIDGE_URL, CONF_API_TOKEN: API_TOKEN}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], user_input)
     assert result["type"] is FlowResultType.SHOW_PROGRESS
     hass.config_entries.flow.async_abort(result["flow_id"])
     await hass.async_block_till_done()
@@ -427,7 +675,7 @@ async def test_user_flow_abandoned_as_sign_in_completes_keeps_session_in_use(
     aioclient_mock.delete(SIGN_IN_STATUS_URL, status=204)
     aioclient_mock.delete(f"{API}/sessions/{SESSION_ID}", status=204)
 
-    await _abandon_during_sign_in(hass)
+    await _abandon_during_sign_in(hass, agent_exists=True)
 
     assert _deleted_paths(aioclient_mock) == [f"/api/v1/sessions/sign-in/{SIGN_IN_ATTEMPT['id']}"]
 

@@ -6,6 +6,10 @@ entry's own id is its stable identity (no unique_id is set), while the bound
 session id lives in the entry data and is replaced on re-authentication. A
 session is torn down on the bridge only once the last agent using it is gone, so
 no stale sessions linger.
+
+Only the first agent asks for the bridge address and API token. Adding another
+reuses the bridge of the existing agents, with an option to connect to a
+different bridge instead.
 """
 
 from __future__ import annotations
@@ -19,7 +23,12 @@ from urllib.parse import urlparse
 
 import voluptuous as vol
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_REAUTH,
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+)
 from homeassistant.const import CONF_NAME, CONF_URL
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -67,6 +76,12 @@ SIGN_IN_GRACE_SECONDS = 30
 # Field and sentinel for the "reuse a session or sign in fresh" choice.
 CONF_PICK_SESSION = "session"
 NEW_SESSION = "__new__"
+
+# Field for the choice between the bridges of the existing agents, and the
+# sentinel for connecting to a different bridge (offered by both choices).
+CONF_PICK_BRIDGE = "bridge"
+OTHER_BRIDGE = "__other_bridge__"
+OTHER_BRIDGE_LABEL = "Connect to a different bridge"
 
 
 class SignInFailed(Exception):
@@ -118,6 +133,11 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
         self._sign_in_task: asyncio.Task[tuple[str, AccountInfo]] | None = None
         self._sign_in_error: str | None = None
         self._discovery_name: str | None = None
+        # The user chose to enter a bridge instead of reusing a known one.
+        self._enter_bridge = False
+        # The bridge was taken from the existing agents without asking, so the
+        # account choice also offers to connect to a different bridge.
+        self._offer_other_bridge = False
 
     # ------------------------------------------------------------------
     # Helpers
@@ -230,7 +250,15 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Ask for the bridge address and token, then choose or sign in a session."""
+        """Reuse the bridge of the existing agents, or ask for its address and token."""
+        if user_input is None and not self._enter_bridge:
+            bridges = self._async_known_bridges()
+            if len(bridges) > 1:
+                return await self.async_step_pick_bridge()
+            if bridges:
+                url, api_token = next(iter(bridges.items()))
+                return await self._async_reuse_bridge(url, api_token, offer_other_bridge=True)
+
         errors: dict[str, str] = {}
         placeholders: dict[str, str] = {}
         if user_input is not None:
@@ -246,12 +274,91 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
                     self._api_token = api_token
                     return await self.async_step_pick_session()
 
+        return self._async_show_bridge_form(user_input, errors, placeholders)
+
+    @callback
+    def _async_show_bridge_form(
+        self,
+        values: Mapping[str, Any] | None,
+        errors: dict[str, str],
+        placeholders: dict[str, str],
+    ) -> ConfigFlowResult:
+        """Ask for the bridge address and API token, filled in with `values`."""
         return self.async_show_form(
             step_id="user",
-            data_schema=self.add_suggested_values_to_schema(STEP_USER_SCHEMA, user_input),
+            data_schema=self.add_suggested_values_to_schema(STEP_USER_SCHEMA, values),
             errors=errors,
             description_placeholders=placeholders,
         )
+
+    @callback
+    def _async_known_bridges(self) -> dict[str, str]:
+        """Return the bridges the existing agents use, each with its API token.
+
+        Discovery keeps the agents of one bridge on the same token. Should they
+        differ anyway, a loaded agent's token wins, then the newest agent's.
+        """
+        entries = sorted(
+            self._async_current_entries(include_ignore=False),
+            key=lambda entry: (entry.state is ConfigEntryState.LOADED, entry.modified_at),
+            reverse=True,
+        )
+        bridges: dict[str, str] = {}
+        for entry in entries:
+            url = entry.data.get(CONF_URL)
+            api_token = entry.data.get(CONF_API_TOKEN)
+            if url and api_token:
+                bridges.setdefault(url, api_token)
+        return bridges
+
+    async def _async_reuse_bridge(
+        self, url: str, api_token: str, *, offer_other_bridge: bool
+    ) -> ConfigFlowResult:
+        """Continue on the bridge of existing agents without asking for it.
+
+        If the bridge is unreachable or rejects the stored token, ask for the
+        address and token after all, filled in with the stored ones.
+        """
+        errors, placeholders = await self._async_validate_bridge(url, api_token)
+        if errors:
+            return self._async_show_bridge_form(
+                {CONF_URL: url, CONF_API_TOKEN: api_token}, errors, placeholders
+            )
+        self._url = url
+        self._api_token = api_token
+        self._offer_other_bridge = offer_other_bridge
+        return await self.async_step_pick_session()
+
+    async def _async_enter_other_bridge(self) -> ConfigFlowResult:
+        """Ask for the address and token of a bridge instead of reusing one."""
+        self._enter_bridge = True
+        self._offer_other_bridge = False
+        return await self.async_step_user()
+
+    async def async_step_pick_bridge(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose between the bridges of the existing agents, or a different one."""
+        bridges = self._async_known_bridges()
+        if user_input is not None:
+            choice = user_input[CONF_PICK_BRIDGE]
+            if choice in bridges:
+                return await self._async_reuse_bridge(
+                    choice, bridges[choice], offer_other_bridge=False
+                )
+            # A different bridge, or one whose agents were removed meanwhile.
+            return await self._async_enter_other_bridge()
+
+        options = [SelectOptionDict(value=url, label=url) for url in bridges]
+        options.append(SelectOptionDict(value=OTHER_BRIDGE, label=OTHER_BRIDGE_LABEL))
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PICK_BRIDGE, default=options[0]["value"]): SelectSelector(
+                    SelectSelectorConfig(options=options, mode=SelectSelectorMode.LIST)
+                )
+            }
+        )
+        return self.async_show_form(step_id="pick_bridge", data_schema=schema)
 
     async def async_step_pick_session(
         self, user_input: dict[str, Any] | None = None
@@ -260,8 +367,11 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
 
         A session can back several agents, so a signed-in account can be shared
         instead of signing in again. With no reusable session we go straight to a
-        browser sign-in.
+        browser sign-in, unless the form also offers a different bridge.
         """
+        if user_input is not None and user_input[CONF_PICK_SESSION] == OTHER_BRIDGE:
+            return await self._async_enter_other_bridge()
+
         try:
             sessions = await self._client.async_list_sessions()
         except BridgeError as err:
@@ -271,7 +381,7 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
         reusable: dict[str, SessionSummary] = {
             session.session_id: session for session in sessions if session.account is not None
         }
-        if not reusable:
+        if not reusable and not self._offer_other_bridge:
             return await self.async_step_sign_in()
 
         if user_input is not None:
@@ -292,6 +402,8 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
         options.append(
             SelectOptionDict(value=NEW_SESSION, label="Sign in to a new Proton account")
         )
+        if self._offer_other_bridge:
+            options.append(SelectOptionDict(value=OTHER_BRIDGE, label=OTHER_BRIDGE_LABEL))
         schema = vol.Schema(
             {
                 vol.Required(CONF_PICK_SESSION, default=NEW_SESSION): SelectSelector(
@@ -299,7 +411,12 @@ class ProtonDriveConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             }
         )
-        return self.async_show_form(step_id="pick_session", data_schema=schema)
+        assert self._url is not None
+        return self.async_show_form(
+            step_id="pick_session",
+            data_schema=schema,
+            description_placeholders={"url": self._url},
+        )
 
     async def async_step_details(
         self, user_input: dict[str, Any] | None = None
