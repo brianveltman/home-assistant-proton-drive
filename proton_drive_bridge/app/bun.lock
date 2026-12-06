@@ -6,7 +6,7 @@
       "name": "proton-drive-ha-bridge",
       "dependencies": {
         "@protontech/crypto": "2.2.0",
-        "@protontech/drive-sdk": "0.24.0",
+        "@protontech/drive-sdk": "0.25.0",
         "ky": "^2.0.0",
         "proton-drive-sdk-account": "workspace:*",
       },
@@ -31,7 +31,7 @@
     "@protontech/crypto@2.2.0": "patches/@protontech%2Fcrypto@2.2.0.patch",
   },
   "packages": {
-    "@boltffi/runtime": ["@boltffi/runtime@0.31.1", "", {}, "sha512-yo9jK8vSKrTW5/SU5J3zB3QuhCx3Z5m/jrX5CyCWIkVKHokv5hNgjz4urFj23aXHR46aItz2F5cOIs/m+TYKIg=="],
+    "@boltffi/runtime": ["@boltffi/runtime@0.32.1", "", {}, "sha512-qVBsJf2exxcWe/Ewcunh9dPkMjdq2RBThIfQfVN9kbCQDzlB95pl57EfV5pEyP5FWd4Zt8MayUfLNmfDarTEBw=="],
 
     "@noble/hashes": ["@noble/hashes@2.4.0", "", {}, "sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA=="],
 
@@ -39,7 +39,7 @@
 
     "@protontech/crypto": ["@protontech/crypto@2.2.0", "", { "dependencies": { "@noble/hashes": "^2.4.0", "@openpgp/web-stream-tools": "~0.3.1", "bcryptjs": "^3.0.3", "comlink": "^4.4.2", "core-js": "^3.50.0", "openpgp": "npm:@protontech/openpgp@~6.3.1" } }, "sha512-WjoNBMn07LxnYE6QLgniEnNfP0Apmvqgi8P48udFtvAxhSnVwiHqmXxMaVHJxBRaJev/DlOKJ67OGYj+3yGYPA=="],
 
-    "@protontech/drive-sdk": ["@protontech/drive-sdk@0.24.0", "", { "dependencies": { "@boltffi/runtime": "0.31.1", "@noble/hashes": "^1.8.0", "comlink": "^4.4.2", "ttag": "^1.8.7" }, "optionalDependencies": { "@xmldom/xmldom": "^0.9.12", "exifreader": "^4.44.0" }, "peerDependencies": { "@protontech/crypto": "^2.2.0" } }, "sha512-A4h61EPWhq+9yYpE9VLOwnnlpTxjWSOWJHI9rrpjlDrUoQlWLT1ngw/6JUestAy2HsahkljcZk9h1EuKumjJ9g=="],
+    "@protontech/drive-sdk": ["@protontech/drive-sdk@0.25.0", "", { "dependencies": { "@boltffi/runtime": "0.32.1", "@noble/hashes": "^2.0.0", "comlink": "^4.4.2", "ttag": "^1.8.7" }, "optionalDependencies": { "@xmldom/xmldom": "^0.9.12", "exifreader": "^4.44.0" }, "peerDependencies": { "@protontech/crypto": "^2.2.0" } }, "sha512-K79w055Hu51SPc+vdAiWDjPa3QJ5wOwLCbGfTuFVnWsmL8wi0/f+1Wf1xo3xa2pwQEqqOZmXiFef75OKqGomxQ=="],
 
     "@protontech/global-types": ["@protontech/global-types@1.1.0", "", {}, "sha512-gMqOI4Vpr57wI5Th66D6okSDdNu93dvCc3tXnLQYN4BdZy/nc6mS/ih8yiLaw7L6anSDtoBEiQiadUNNVJVH6g=="],
 
@@ -114,7 +114,5 @@
     "typescript": ["typescript@7.0.2", "", { "optionalDependencies": { "@typescript/typescript-aix-ppc64": "7.0.2", "@typescript/typescript-darwin-arm64": "7.0.2", "@typescript/typescript-darwin-x64": "7.0.2", "@typescript/typescript-freebsd-arm64": "7.0.2", "@typescript/typescript-freebsd-x64": "7.0.2", "@typescript/typescript-linux-arm": "7.0.2", "@typescript/typescript-linux-arm64": "7.0.2", "@typescript/typescript-linux-loong64": "7.0.2", "@typescript/typescript-linux-mips64el": "7.0.2", "@typescript/typescript-linux-ppc64": "7.0.2", "@typescript/typescript-linux-riscv64": "7.0.2", "@typescript/typescript-linux-s390x": "7.0.2", "@typescript/typescript-linux-x64": "7.0.2", "@typescript/typescript-netbsd-arm64": "7.0.2", "@typescript/typescript-netbsd-x64": "7.0.2", "@typescript/typescript-openbsd-arm64": "7.0.2", "@typescript/typescript-openbsd-x64": "7.0.2", "@typescript/typescript-sunos-x64": "7.0.2", "@typescript/typescript-win32-arm64": "7.0.2", "@typescript/typescript-win32-x64": "7.0.2" }, "bin": { "tsc": "bin/tsc" } }, "sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
-
-    "@protontech/drive-sdk/@noble/hashes": ["@noble/hashes@1.8.0", "", {}, "sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A=="],
   }
 }
