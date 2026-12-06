@@ -17,11 +17,11 @@ bun run check-types  # tsc --noEmit
 bun test
 ```
 
-No local Bun? Run the same checks in the official Bun image. Mount `proton_drive_bridge`, not `app` alone: the tests read the app manifest (`config.yaml`) next to it.
+No local Bun? Run the same checks in the Bun image the app is built from (the `FROM` line of `proton_drive_bridge/Dockerfile`). Mount `proton_drive_bridge`, not `app` alone: the tests read the app manifest (`config.yaml`) next to it.
 
 ```bash
 cd proton_drive_bridge
-docker run --rm -v "$PWD":/bridge -w /bridge/app oven/bun:1-alpine \
+docker run --rm -v "$PWD":/bridge -w /bridge/app "$(sed -n 's/^FROM //p' Dockerfile)" \
   sh -c "bun install && bun run check-types && bun test"
 ```
 
