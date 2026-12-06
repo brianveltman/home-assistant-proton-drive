@@ -60,7 +60,7 @@ The bridge listens on port `8099` inside the app network. You do not need to exp
 
 ## Running outside Home Assistant (advanced)
 
-The bridge is a plain container and can run next to a Home Assistant installation that cannot use apps (for example Home Assistant Container). Build the image from `proton_drive_bridge/` and run it with:
+The bridge is a plain container and can run next to a Home Assistant installation that cannot use apps (for example Home Assistant Container). Run the published image for your architecture, `ghcr.io/brianveltman/amd64-proton-drive-bridge` or `ghcr.io/brianveltman/aarch64-proton-drive-bridge`, tagged with the app version (for example `:0.2.0`), or build the image from `proton_drive_bridge/`. Run it with:
 
 - `BRIDGE_PORT` — port to listen on (default `8099`).
 - `BRIDGE_DATA_DIR` — directory for the session and client id (mount a volume to persist it; default `/data`).

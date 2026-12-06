@@ -21,9 +21,22 @@ RUN bun install --frozen-lockfile --production
 COPY app/tsconfig.json ./
 COPY app/src ./src
 
+# Where this build comes from, for the app version the bridge reports to
+# Proton (app/src/config.ts): the GitHub repository as owner/name, the branch
+# and the commit. The image workflow (.github/workflows/image.yml) passes
+# them. A build without them, such as Supervisor building a local copy of the
+# app, reports the beta channel and no commit. Declared after `bun install`,
+# so a new commit does not invalidate the dependency layer.
+ARG BRIDGE_BUILD_REPOSITORY
+ARG BRIDGE_BUILD_BRANCH
+ARG BRIDGE_BUILD_COMMIT
+
 ENV BRIDGE_DATA_DIR=/data \
     BRIDGE_PORT=8099 \
-    BRIDGE_HOST=0.0.0.0
+    BRIDGE_HOST=0.0.0.0 \
+    BRIDGE_BUILD_REPOSITORY=${BRIDGE_BUILD_REPOSITORY} \
+    BRIDGE_BUILD_BRANCH=${BRIDGE_BUILD_BRANCH} \
+    BRIDGE_BUILD_COMMIT=${BRIDGE_BUILD_COMMIT}
 
 EXPOSE 8099
 VOLUME ["/data"]

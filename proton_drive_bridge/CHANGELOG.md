@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
-- Security: the app now creates its own API token (256 random bits) and keeps it in the `api_token` option, where the Configuration tab shows it. Tokens you set yourself are no longer supported: on the first start after this update the app replaces yours with a new one. Home Assistant receives the new token through discovery and updates its Proton Drive backup agents on its own. Scripts or other clients of the bridge need the new token from the Configuration tab, and a backup agent set up by hand with a different bridge address asks you to re-authenticate with it.
-- To replace the API token, clear the `api_token` field, save and restart the app.
-- Running the bridge as a plain container: `BRIDGE_API_TOKEN` is no longer used. The bridge keeps its token in the file `api-token` in its data directory; enter that token in Home Assistant.
+- The app is installed from a prebuilt image (`ghcr.io/brianveltman/{arch}-proton-drive-bridge`) instead of being built on your device, so installing and updating it is faster.
+- The app identifies itself to Proton by this project's GitHub repository, its release channel and the commit it was built from, as `external-drive-brianveltman_home_assistant_proton_drive@0.2.0-stable+<commit>` instead of `external-drive-home_assistant_backup@0.1.2-alpha`. Builds of a branch other than `main` report the `beta` channel. The app log shows the value at startup.
+- The app is now named Proton Drive Bridge (unofficial).
+- Updated the Proton Drive SDK (`@protontech/drive-sdk`) to 0.25.0.
+- The app image is built on Bun 1.4.5, pinned by version and digest, instead of the newest Bun 1.x.
 
 ## 0.1.2
 

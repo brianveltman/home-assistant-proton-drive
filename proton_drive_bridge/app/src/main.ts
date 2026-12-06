@@ -16,6 +16,7 @@ async function main(): Promise<void> {
     const logger = telemetry.getLogger('main');
 
     logger.info(`Proton Drive bridge for Home Assistant ${BRIDGE_VERSION} (Proton Drive SDK js@${SDK_VERSION})`);
+    logger.info(`App version reported to Proton: ${config.appVersion}`);
     logger.info('This is a third-party application not officially supported by Proton.');
 
     await mkdir(config.dataDir, { recursive: true });

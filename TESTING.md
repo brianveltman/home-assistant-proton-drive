@@ -50,8 +50,12 @@ From the repository root:
 # Integration -> /config/custom_components/proton_drive
 tar --exclude '__pycache__' -czf proton_drive-integration.tgz -C custom_components proton_drive
 
-# App -> /addons/proton_drive_bridge
-tar --exclude node_modules --exclude data --exclude _data -czf proton_drive-bridge-addon.tgz proton_drive_bridge
+# App -> /addons/proton_drive_bridge, without the `image` line of config.yaml, so that
+# Supervisor builds this source instead of pulling the published image
+staging=$(mktemp -d)
+tar --exclude node_modules --exclude data --exclude _data -cf - proton_drive_bridge | tar -xf - -C "$staging"
+sed -i.orig '/^image:/d' "$staging/proton_drive_bridge/config.yaml" && rm "$staging/proton_drive_bridge/config.yaml.orig"
+tar -czf proton_drive-bridge-addon.tgz -C "$staging" proton_drive_bridge
 ```
 
 ### 2. Copy them onto the Home Assistant host
@@ -113,7 +117,7 @@ The app manifest keeps the session files out of backups (`backup_exclude`). The 
 ### Re-deploying a change
 
 - **Integration change:** replace `/config/custom_components/proton_drive/` and **restart Home Assistant**. Translations are only reloaded on restart.
-- **App (bridge) change:** replace `/addons/proton_drive_bridge/`, then use the app's **⋮ → Rebuild** (not Restart) so Supervisor rebuilds the image from the new source. The Proton session in the app's `/data` is preserved, so you do not need to sign in again.
+- **App (bridge) change:** replace `/addons/proton_drive_bridge/` with a new package from step 1, then use the app's **⋮ → Rebuild** (not Restart) so Supervisor rebuilds the image from the new source. The Proton session in the app's `/data` is preserved, so you do not need to sign in again.
 - **App manifest change:** an installed app keeps the `config.yaml` it was installed with, including `backup_exclude`. Reload the app store first (as in step 4), then rebuild. If the `version` changed, Supervisor offers an **Update** and refuses to rebuild.
 
 ### Optional: smoke-test the bridge without Home Assistant
@@ -122,7 +126,9 @@ The bridge is a plain container, so you can exercise the Proton path on any mach
 
 ```bash
 cd proton_drive_bridge
-docker build -t proton-drive-bridge .
+docker build -t proton-drive-bridge \
+  --build-arg BRIDGE_BUILD_BRANCH="$(git branch --show-current)" \
+  --build-arg BRIDGE_BUILD_COMMIT="$(git rev-parse HEAD)" .
 docker run --rm -p 8099:8099 \
   -v "$PWD/app/data":/data proton-drive-bridge
 ```
