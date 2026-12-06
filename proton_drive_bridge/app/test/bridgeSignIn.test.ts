@@ -32,6 +32,7 @@ function bridgeConfig(dataDir: string): BridgeConfig {
         permanentlyDelete: true,
         protonBaseUrl: 'drive-api.proton.invalid',
         protonAccountUrl: 'account.proton.invalid',
+        version: '0.0.0',
         appVersion: 'external-drive-test@0.0.0-alpha',
     };
 }

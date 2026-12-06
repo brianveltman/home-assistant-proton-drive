@@ -5,6 +5,9 @@ import path from 'node:path';
 
 import { accountUrlFromBaseUrl, BRIDGE_VERSION, loadConfig } from '../src/config';
 
+/** major.minor.patch of the version in the source, which is a beta version on the beta branch. */
+const RELEASE_IN_SOURCE = BRIDGE_VERSION.split('-')[0];
+
 describe('loadConfig', () => {
     let dir: string;
 
@@ -27,8 +30,10 @@ describe('loadConfig', () => {
         expect(config.dataDir).toBe('/data');
         expect(config.protonBaseUrl).toBe('drive-api.proton.me');
         expect(config.protonAccountUrl).toBe('account.proton.me');
-        // Without build arguments (an app Supervisor builds) the branch and commit are unknown.
-        expect(config.appVersion).toBe(`external-drive-brianveltman_home_assistant_proton_drive@${BRIDGE_VERSION}-beta`);
+        // Without build arguments (an app Supervisor builds) the build has the
+        // version in the source, and its commit is unknown.
+        expect(config.version).toBe(BRIDGE_VERSION);
+        expect(config.appVersion).toBe(`external-drive-brianveltman_home_assistant_proton_drive@${RELEASE_IN_SOURCE}-beta`);
     });
 
     test('environment variables override options', async () => {
@@ -55,38 +60,51 @@ describe('loadConfig', () => {
         await expect(loadConfig({ BRIDGE_PORT: '70000' }, path.join(dir, 'missing.json'))).rejects.toThrow('port');
     });
 
-    describe('app version reported to Proton', () => {
+    describe('build version and app version reported to Proton', () => {
         const COMMIT = '3f9c2e1d8b7a6f5e4d3c2b1a09f8e7d6c5b4a392';
-        const appVersion = async (env: NodeJS.ProcessEnv) =>
-            (await loadConfig({ BRIDGE_API_TOKEN: 't', ...env }, path.join(dir, 'missing.json'))).appVersion;
+        const build = async (env: NodeJS.ProcessEnv) => {
+            const { version, appVersion } = await loadConfig(env, path.join(dir, 'missing.json'));
+            return { version, appVersion };
+        };
 
-        test('a build of main is stable and names its short commit', async () => {
-            const build = { BRIDGE_BUILD_REPOSITORY: 'brianveltman/home-assistant-proton-drive', BRIDGE_BUILD_COMMIT: COMMIT };
-            const expected = `external-drive-brianveltman_home_assistant_proton_drive@${BRIDGE_VERSION}-stable+3f9c2e1`;
-            expect(await appVersion({ ...build, BRIDGE_BUILD_BRANCH: 'main' })).toBe(expected);
-            expect(await appVersion({ ...build, BRIDGE_BUILD_BRANCH: 'refs/heads/main' })).toBe(expected);
+        test('a release is stable and names its short commit', async () => {
+            expect(await build({ BRIDGE_BUILD_VERSION: '1.4.0', BRIDGE_BUILD_COMMIT: COMMIT })).toEqual({
+                version: '1.4.0',
+                appVersion: 'external-drive-brianveltman_home_assistant_proton_drive@1.4.0-stable+3f9c2e1',
+            });
         });
 
-        test('a build of any other branch is beta', async () => {
-            expect(await appVersion({ BRIDGE_BUILD_BRANCH: 'fix/main', BRIDGE_BUILD_COMMIT: COMMIT.slice(0, 9) })).toBe(
-                `external-drive-brianveltman_home_assistant_proton_drive@${BRIDGE_VERSION}-beta+3f9c2e1`,
-            );
-            expect(await appVersion({ BRIDGE_BUILD_BRANCH: '', BRIDGE_BUILD_COMMIT: '' })).toBe(
-                `external-drive-brianveltman_home_assistant_proton_drive@${BRIDGE_VERSION}-beta`,
+        test('a beta reports its major.minor.patch to Proton, on the beta channel', async () => {
+            expect(await build({ BRIDGE_BUILD_VERSION: '1.4.0-beta.12', BRIDGE_BUILD_COMMIT: COMMIT.slice(0, 9) })).toEqual({
+                version: '1.4.0-beta.12',
+                appVersion: 'external-drive-brianveltman_home_assistant_proton_drive@1.4.0-beta+3f9c2e1',
+            });
+        });
+
+        test('a build without a version has the version in the source, on the beta channel', async () => {
+            expect(await build({ BRIDGE_BUILD_VERSION: '', BRIDGE_BUILD_COMMIT: COMMIT })).toEqual({
+                version: BRIDGE_VERSION,
+                appVersion: `external-drive-brianveltman_home_assistant_proton_drive@${RELEASE_IN_SOURCE}-beta+3f9c2e1`,
+            });
+            expect((await build({ BRIDGE_BUILD_COMMIT: '' })).appVersion).toBe(
+                `external-drive-brianveltman_home_assistant_proton_drive@${RELEASE_IN_SOURCE}-beta`,
             );
         });
 
         test('the GitHub owner and repository become a name of lowercase letters and underscores', async () => {
-            expect(await appVersion({ BRIDGE_BUILD_REPOSITORY: 'Jane Doe/My.Proton-Drive', BRIDGE_BUILD_BRANCH: 'main' })).toBe(
-                `external-drive-jane_doe_my_proton_drive@${BRIDGE_VERSION}-stable`,
+            expect((await build({ BRIDGE_BUILD_REPOSITORY: 'Jane Doe/My.Proton-Drive', BRIDGE_BUILD_VERSION: '1.4.0' })).appVersion).toBe(
+                'external-drive-jane_doe_my_proton_drive@1.4.0-stable',
             );
         });
 
         test('rejects malformed build arguments', async () => {
-            await expect(appVersion({ BRIDGE_BUILD_COMMIT: 'HEAD' })).rejects.toThrow('build commit');
-            await expect(appVersion({ BRIDGE_BUILD_COMMIT: 'abc12' })).rejects.toThrow('build commit');
-            await expect(appVersion({ BRIDGE_BUILD_REPOSITORY: 'home-assistant-proton-drive' })).rejects.toThrow('build repository');
-            await expect(appVersion({ BRIDGE_BUILD_REPOSITORY: 'brianveltman/' })).rejects.toThrow('build repository');
+            for (const version of ['1.4', 'v1.4.0', '1.4.0-rc.1', '1.4.0-beta', '1.4.0-beta.1+3f9c2e1']) {
+                await expect(build({ BRIDGE_BUILD_VERSION: version })).rejects.toThrow('build version');
+            }
+            await expect(build({ BRIDGE_BUILD_COMMIT: 'HEAD' })).rejects.toThrow('build commit');
+            await expect(build({ BRIDGE_BUILD_COMMIT: 'abc12' })).rejects.toThrow('build commit');
+            await expect(build({ BRIDGE_BUILD_REPOSITORY: 'home-assistant-proton-drive' })).rejects.toThrow('build repository');
+            await expect(build({ BRIDGE_BUILD_REPOSITORY: 'brianveltman/' })).rejects.toThrow('build repository');
         });
     });
 });
@@ -100,7 +118,8 @@ describe('BRIDGE_VERSION', () => {
         const { version: manifestVersion } = Bun.YAML.parse(await readFile(path.join(appDir, '..', 'config.yaml'), 'utf8')) as {
             version?: unknown;
         };
-        expect(BRIDGE_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+        // A release version on main, a beta version on the beta branch.
+        expect(BRIDGE_VERSION).toMatch(/^\d+\.\d+\.\d+(-beta\.\d+)?$/);
         expect({ packageVersion, manifestVersion }).toEqual({ packageVersion: BRIDGE_VERSION, manifestVersion: BRIDGE_VERSION });
     });
 });

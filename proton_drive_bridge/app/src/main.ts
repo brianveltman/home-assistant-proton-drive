@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 
-import { BRIDGE_VERSION, ConfigError, loadConfig } from './config';
+import { ConfigError, loadConfig } from './config';
 import { errorMessage } from './errors';
 import { ensureApiToken } from './http/apiToken';
 import { startServer } from './http/server';
@@ -15,7 +15,7 @@ async function main(): Promise<void> {
     const telemetry = new ConsoleTelemetry(config.logLevel);
     const logger = telemetry.getLogger('main');
 
-    logger.info(`Proton Drive bridge for Home Assistant ${BRIDGE_VERSION} (Proton Drive SDK js@${SDK_VERSION})`);
+    logger.info(`Proton Drive bridge for Home Assistant ${config.version} (Proton Drive SDK js@${SDK_VERSION})`);
     logger.info(`App version reported to Proton: ${config.appVersion}`);
     logger.info('This is a third-party application not officially supported by Proton.');
 
@@ -29,7 +29,7 @@ async function main(): Promise<void> {
             : 'No Proton sessions yet; sign in through the Home Assistant integration',
     );
 
-    const service = createBridgeService({ bridge, apiToken, logger: telemetry.getLogger('http') });
+    const service = createBridgeService({ bridge, apiToken, version: config.version, logger: telemetry.getLogger('http') });
     const server = startServer(service, { host: config.host, port: config.port, logger });
 
     publishDiscovery(config, apiToken, logger).catch((error: unknown) => {

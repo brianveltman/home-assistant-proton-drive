@@ -60,7 +60,7 @@ The bridge listens on port `8099` inside the app network. You do not need to exp
 
 ## Running outside Home Assistant (advanced)
 
-The bridge is a plain container and can run next to a Home Assistant installation that cannot use apps (for example Home Assistant Container). Run the published image for your architecture, `ghcr.io/brianveltman/amd64-proton-drive-bridge` or `ghcr.io/brianveltman/aarch64-proton-drive-bridge`, tagged with the app version (for example `:0.2.0`), or build the image from `proton_drive_bridge/`. Run it with:
+The bridge is a plain container and can run next to a Home Assistant installation that cannot use apps (for example Home Assistant Container). Run the published image for your architecture, `ghcr.io/brianveltman/amd64-proton-drive-bridge` or `ghcr.io/brianveltman/aarch64-proton-drive-bridge`, tagged with the version of a [release](https://github.com/brianveltman/home-assistant-proton-drive/releases) (for example `:0.2.0`) or of a beta (for example `:0.3.0-beta.2`), or build the image from `proton_drive_bridge/`. Run it with:
 
 - `BRIDGE_PORT` — port to listen on (default `8099`).
 - `BRIDGE_DATA_DIR` — directory for the session and client id (mount a volume to persist it; default `/data`).
@@ -70,6 +70,10 @@ The bridge is a plain container and can run next to a Home Assistant installatio
 The bridge creates its API token on the first start and keeps it in the file `api-token` in the data directory; `BRIDGE_API_TOKEN` is no longer used. Read the token with `docker exec <container> cat /data/api-token`, then add the **Proton Drive Backup** integration manually and point it at `http://<host>:8099` with that token. To replace the token, delete the file, restart the container and re-authenticate the backup agents with the new one.
 
 If you back up the data directory yourself, leave out the files whose name starts with `proton-session`. They hold the Proton sessions.
+
+## Beta versions
+
+Every change is published as a beta before it is released. A beta such as `0.3.0-beta.2` is a preview of release 0.3.0. To try betas, add `https://github.com/brianveltman/home-assistant-proton-drive#beta` as a repository in the app store and install **Proton Drive Bridge beta (unofficial)**. It is a separate app next to the stable one, with its own Proton sign-ins and API token, and Home Assistant discovers it the same way. A beta can have bugs that the release fixes; please report them on [GitHub](https://github.com/brianveltman/home-assistant-proton-drive/issues).
 
 ## Troubleshooting
 

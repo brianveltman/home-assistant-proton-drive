@@ -50,6 +50,8 @@ Home Assistant Backup  ──►  proton_drive integration  ──HTTP──► 
 3. Install **Proton Drive Bridge** from the store.
 4. Start the app. On the first start it creates the API token the integration uses to authenticate to the bridge, and shows it as `api_token` on the app's **Configuration** tab. To replace the token later, clear that field, save and restart the app.
 
+Every change is published as a beta before it is released. To try betas, add the repository URL with `#beta` at the end and install **Proton Drive Bridge beta (unofficial)**; see [Beta versions](proton_drive_bridge/DOCS.md#beta-versions) in the app docs.
+
 ### 2. Set up the integration
 
 When the app is running, Home Assistant discovers it and offers to set up a **Proton Drive** backup agent under **Settings → Devices & services**. Click **Configure** and follow the prompts. If discovery does not appear, add it manually with **Add integration → Proton Drive** and enter the bridge URL and the `api_token` value from the app's **Configuration** tab (for a locally installed app the URL is `http://local-proton-drive-bridge:8099`).

@@ -17,6 +17,8 @@ export interface BridgeServiceDeps {
     bridge: BridgeContext;
     /** The token clients must send as `Authorization: Bearer`. */
     apiToken: string;
+    /** Version of this build, reported by `/health` (`BridgeConfig.version`). */
+    version: string;
     logger: Logger;
 }
 
@@ -31,7 +33,7 @@ export interface BridgeService {
 export function createBridgeService(deps: BridgeServiceDeps): BridgeService {
     const { bridge, logger } = deps;
     const router = new Router();
-    registerSystemRoutes(router, API_PREFIX);
+    registerSystemRoutes(router, API_PREFIX, deps.version);
     registerSessionRoutes(router, API_PREFIX, bridge, logger);
     registerFileRoutes(router, API_PREFIX, bridge);
 

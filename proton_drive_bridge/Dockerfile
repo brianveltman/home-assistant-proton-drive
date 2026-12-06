@@ -21,21 +21,23 @@ RUN bun install --frozen-lockfile --production
 COPY app/tsconfig.json ./
 COPY app/src ./src
 
-# Where this build comes from, for the app version the bridge reports to
-# Proton (app/src/config.ts): the GitHub repository as owner/name, the branch
-# and the commit. The image workflow (.github/workflows/image.yml) passes
-# them. A build without them, such as Supervisor building a local copy of the
-# app, reports the beta channel and no commit. Declared after `bun install`,
-# so a new commit does not invalidate the dependency layer.
+# Which build this is, for the version the bridge reports in its log, on
+# /api/v1/health and to Proton (app/src/config.ts): the GitHub repository as
+# owner/name, the version the build is published as (1.2.3 for a release,
+# 1.2.3-beta.4 for a beta) and the commit. The release workflow
+# (.github/workflows/release.yml) passes them. A build without a version, such
+# as Supervisor building a local copy of the app, reports the version in the
+# source and the beta channel. Declared after `bun install`, so a new commit
+# does not invalidate the dependency layer.
 ARG BRIDGE_BUILD_REPOSITORY
-ARG BRIDGE_BUILD_BRANCH
+ARG BRIDGE_BUILD_VERSION
 ARG BRIDGE_BUILD_COMMIT
 
 ENV BRIDGE_DATA_DIR=/data \
     BRIDGE_PORT=8099 \
     BRIDGE_HOST=0.0.0.0 \
     BRIDGE_BUILD_REPOSITORY=${BRIDGE_BUILD_REPOSITORY} \
-    BRIDGE_BUILD_BRANCH=${BRIDGE_BUILD_BRANCH} \
+    BRIDGE_BUILD_VERSION=${BRIDGE_BUILD_VERSION} \
     BRIDGE_BUILD_COMMIT=${BRIDGE_BUILD_COMMIT}
 
 EXPOSE 8099

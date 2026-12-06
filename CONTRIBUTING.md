@@ -3,6 +3,10 @@
 ## Repository layout
 
 ```
+.github/
+  workflows/release.yml           Betas and releases (see "Releases and betas")
+  release-drafter.yml             Draft release: notes and the next version
+  scripts/                        Version and release-notes helpers of the Release workflow
 custom_components/proton_drive/   Home Assistant integration (Python backup agent)
 proton_drive_bridge/              Home Assistant app
   config.yaml                     App manifest
@@ -42,21 +46,38 @@ docker run --rm -v "$PWD":/bridge -w /bridge/app "$(sed -n 's/^FROM //p' Dockerf
   sh -c "bun install && bun run check-types && bun test"
 ```
 
-### Versions, releases and the app version sent to Proton
+### Releases and betas
 
-A new version goes in three places: `version` in `proton_drive_bridge/config.yaml`, `version` in `proton_drive_bridge/app/package.json` and `BRIDGE_VERSION` in `proton_drive_bridge/app/src/config.ts`. A test fails when they differ.
+Versions are not set by hand. [Release Drafter](https://github.com/release-drafter/release-drafter) keeps the next release as a draft on the repository's Releases page, and the [Release workflow](.github/workflows/release.yml) publishes betas and releases. Supervisor installs the app from the prebuilt image in `image` of `config.yaml`, tagged with the version.
 
-Supervisor installs the app from a prebuilt image: `image` in `config.yaml`, tagged with the version. The [App image workflow](.github/workflows/image.yml) builds it for `aarch64` and `amd64` on every pull request, and publishes it to the GitHub Container Registry when a push to `main` changes the version. Each version is published once, so a change reaches users only together with a new version. After a failed run, re-run its failed jobs. If that is not possible, for example because a later commit fixed the workflow, run the workflow on `main` from the Actions tab. It publishes the current version again only if the app is unchanged since the commit that set the version.
+- **Pull request:** the workflow builds the app image for `aarch64` and `amd64` and checks that the app starts.
+- **Push to `main`:** the change is published as a beta. Release Drafter proposes the next version from the pull requests merged since the last release, for example `0.3.0`, and the workflow publishes the images as `0.3.0-beta.<n>`, where `<n>` counts the commits since that release. Then the `beta` branch gets that version, and Home Assistant offers it to everyone who added the repository URL with `#beta` ([Beta versions](proton_drive_bridge/DOCS.md#beta-versions)). Last, the draft release is pointed at a *release commit*: the pushed commit with `0.3.0` written into every file that holds the version.
+- **Publishing the draft release:** the version becomes stable. Its tag is the release commit. The workflow builds and publishes the images from it, then adds the release commit and the release notes to `main`. Supervisor then offers the update, and HACS offers the integration from the release.
 
-The first publish creates the packages `aarch64-proton-drive-bridge` and `amd64-proton-drive-bridge` as private. Make each one public (the package's **Package settings → Change visibility**), or Supervisor cannot pull it.
+The next version follows from the titles of the merged pull requests, written as [Conventional Commits](https://www.conventionalcommits.org/). While the major version is 0, a breaking change (`feat!:`, `fix(bridge)!:`) or a feature (`feat:`) raises the minor version, and anything else the patch version. The label `major` raises the major version, and the label `skip-changelog` leaves a pull request out of the notes. The draft groups the pull requests by their titles ([`.github/release-drafter.yml`](.github/release-drafter.yml)).
 
-Proton requires third-party clients to identify their build in the `x-pm-appversion` header ([operational requirements](https://github.com/ProtonDriveApps/sdk#operational-requirements)). The bridge sends `external-drive-{owner}_{repository}@{version}-{channel}+{commit}`, for example `external-drive-brianveltman_home_assistant_proton_drive@0.2.0-stable+3f9c2e1`:
+Before you publish a release:
+
+- Try the beta.
+- Edit the notes of the draft. They become the section for the version in the app's `CHANGELOG.md`, which Home Assistant shows with the update, so write them for users.
+- Keep the tag. It has to match the version in the release commit, or the workflow stops without publishing. The repository has immutable releases turned on, so a published release and its tag cannot be changed afterwards.
+
+Do not change a version or `CHANGELOG.md` in a pull request. The workflow sets the version in `proton_drive_bridge/config.yaml`, `proton_drive_bridge/app/package.json`, `BRIDGE_VERSION` in `proton_drive_bridge/app/src/config.ts` and `custom_components/proton_drive/manifest.json` ([`set-version.sh`](.github/scripts/set-version.sh)). A test checks that the app's three agree.
+
+A published image is never replaced: a re-run leaves the images that exist alone. After a failed run, re-run its failed jobs. A beta that fails leaves the draft at the last beta that was published, so publishing the draft never releases a change that has not been out as a beta. Release Drafter counts from the last published release; without one, the beta run stops and names the release to publish. The workflow pushes to `main` and to `beta` with the workflow token, so a branch protection rule or ruleset that blocks those pushes also blocks releases.
+
+The packages `aarch64-proton-drive-bridge` and `amd64-proton-drive-bridge` have to be public (the package's **Package settings → Change visibility**), or Supervisor cannot pull them.
+
+### The app version sent to Proton
+
+Proton requires third-party clients to identify their build in the `x-pm-appversion` header ([operational requirements](https://github.com/ProtonDriveApps/sdk#operational-requirements)). The bridge sends `external-drive-{owner}_{repository}@{version}-{channel}+{commit}`, for example `external-drive-brianveltman_home_assistant_proton_drive@0.3.0-stable+3f9c2e1`:
 
 - `{owner}_{repository}`: the GitHub repository in lowercase, with every character other than a letter, digit or underscore replaced by an underscore.
-- `{channel}`: `stable` for a build of `main`, `beta` for any other build.
+- `{version}`: major.minor.patch of the build. The beta `0.3.0-beta.2` sends `0.3.0`.
+- `{channel}`: `stable` for a release, `beta` for a beta and for any build the workflow does not publish.
 - `{commit}`: the first seven characters of the commit hash.
 
-The image gets the repository, branch and commit as the build arguments `BRIDGE_BUILD_REPOSITORY` (default `brianveltman/home-assistant-proton-drive`), `BRIDGE_BUILD_BRANCH` and `BRIDGE_BUILD_COMMIT`. The App image workflow passes them, so a published image reports `…@0.2.0-stable+{commit}`. A build without a branch reports `beta`, and one without a commit leaves out `+{commit}`. That includes Supervisor building a local copy of the app (see [TESTING.md](TESTING.md)), which reports `…@0.2.0-beta`. The app log shows the value at startup.
+The image gets the repository, version and commit as the build arguments `BRIDGE_BUILD_REPOSITORY` (default `brianveltman/home-assistant-proton-drive`), `BRIDGE_BUILD_VERSION` and `BRIDGE_BUILD_COMMIT`. The Release workflow passes all three when it publishes. A build without a version has the version in the source and reports `beta`, and one without a commit leaves out `+{commit}`. That includes Supervisor building a local copy of the app (see [TESTING.md](TESTING.md)), which reports `…@0.2.0-beta`. The app log shows the version and the value at startup, and `/api/v1/health` reports the version.
 
 ### Updating dependencies
 

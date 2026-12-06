@@ -1,12 +1,12 @@
-import { BRIDGE_VERSION } from '../../config';
 import type { AccountInfo } from '../../proton/account';
 import { SDK_VERSION } from '../../proton/accountContext';
 import type { StoredAccountInfo } from '../../proton/credentials';
 import { jsonResponse } from '../respond';
 import type { Router } from '../router';
 
-export function healthResponse(): Response {
-    return jsonResponse({ status: 'ok', version: BRIDGE_VERSION, sdk_version: SDK_VERSION });
+/** `version` is the version of this build (`BridgeConfig.version`). */
+export function healthResponse(version: string): Response {
+    return jsonResponse({ status: 'ok', version, sdk_version: SDK_VERSION });
 }
 
 export function accountJson(account: StoredAccountInfo | AccountInfo): Record<string, unknown> {
@@ -20,6 +20,6 @@ export function accountJson(account: StoredAccountInfo | AccountInfo): Record<st
     };
 }
 
-export function registerSystemRoutes(router: Router, prefix: string): void {
-    router.add('GET', `${prefix}/health`, () => healthResponse());
+export function registerSystemRoutes(router: Router, prefix: string, version: string): void {
+    router.add('GET', `${prefix}/health`, () => healthResponse(version));
 }
