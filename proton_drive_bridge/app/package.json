@@ -16,14 +16,14 @@
     },
     "dependencies": {
         "@protontech/crypto": "2.2.0",
-        "@protontech/drive-sdk": "0.24.0",
+        "@protontech/drive-sdk": "0.25.0",
         "ky": "^2.0.0",
         "proton-drive-sdk-account": "workspace:*"
     },
     "devDependencies": {
         "@protontech/global-types": "^1.0.0",
         "@types/bun": "^1.4.5",
-        "typescript": "^5.9.3"
+        "typescript": "^7.0.2"
     },
     "patchedDependencies": {
         "@protontech/crypto@2.2.0": "patches/@protontech%2Fcrypto@2.2.0.patch"
