@@ -19,14 +19,14 @@
       },
       "pick_session": {
         "title": "Choose a Proton account",
-        "description": "Reuse a Proton account you already signed in on this bridge, or sign in to a new one. Several backup agents can share one account; it stays signed in until the last agent using it is removed.",
+        "description": "Reuse a Proton account you already signed in on this bridge, or sign in to a new one. Several backup agents can share one account; it stays signed in until the last agent using it is removed.\n\nThis is a third-party application not officially supported by Proton.",
         "data": {
           "session": "Proton account"
         }
       },
       "sign_in": {
         "title": "Sign in to Proton",
-        "description": "Open the link below and sign in to your Proton account to allow the bridge to access your Proton Drive. You can also open the link on another device. It is valid for 10 minutes.\n\n[Sign in at Proton]({url})\n\n{url}"
+        "description": "Open the link below and sign in to your Proton account to allow the bridge to access your Proton Drive. You can also open the link on another device. It is valid for 10 minutes.\n\nThis is a third-party application not officially supported by Proton.\n\n[Sign in at Proton]({url})\n\n{url}"
       },
       "sign_in_failed": {
         "title": "Sign-in did not complete",
@@ -34,7 +34,7 @@
       },
       "reauth_confirm": {
         "title": "Re-authenticate Proton Drive",
-        "description": "The bridge for {email} needs attention. Confirm the bridge address and API token; if the Proton session expired you will be asked to sign in again.",
+        "description": "The bridge for {email} needs attention. Confirm the bridge address and API token; if the Proton session expired you will be asked to sign in again.\n\nThis is a third-party application not officially supported by Proton.",
         "data": {
           "url": "Bridge URL",
           "api_token": "API token"
@@ -59,7 +59,7 @@
       }
     },
     "progress": {
-      "wait_for_sign_in": "Open the link below and sign in to your Proton account so the bridge can access your Proton Drive. You can also open it on another device. The link is valid for about 10 minutes, and this window continues on its own once you have signed in.\n\n[Sign in at Proton]({url})\n\n{url}"
+      "wait_for_sign_in": "Open the link below and sign in to your Proton account so the bridge can access your Proton Drive. You can also open it on another device. The link is valid for about 10 minutes, and this window continues on its own once you have signed in.\n\nThis is a third-party application not officially supported by Proton.\n\n[Sign in at Proton]({url})\n\n{url}"
     },
     "error": {
       "cannot_connect": "Could not reach the Proton Drive Bridge. Check that the app is running and the address is correct.",

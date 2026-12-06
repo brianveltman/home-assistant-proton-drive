@@ -1,4 +1,4 @@
-name: Proton Drive Bridge
+name: Proton Drive Bridge (unofficial)
 version: 0.1.2
 slug: proton_drive_bridge
 description: Generic Proton Drive file store for Home Assistant integrations, built on the official Proton Drive SDK

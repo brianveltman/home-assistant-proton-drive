@@ -1,6 +1,6 @@
 {
   "domain": "proton_drive",
-  "name": "Proton Drive",
+  "name": "Proton Drive (unofficial)",
   "after_dependencies": ["backup", "hassio"],
   "categories": [
     "computers_network.cloud_developer_tools",

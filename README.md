@@ -1,4 +1,4 @@
-# Proton Drive Backup for Home Assistant
+# Proton Drive Backup for Home Assistant (unofficial)
 
 Store [Home Assistant](https://www.home-assistant.io/) backups in [Proton Drive](https://proton.me/drive), using the official [Proton Drive SDK](https://github.com/ProtonDriveApps/sdk).
 
