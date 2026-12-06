@@ -23,7 +23,7 @@
     "devDependencies": {
         "@protontech/global-types": "^1.0.0",
         "@types/bun": "^1.4.5",
-        "typescript": "^5.9.3"
+        "typescript": "^7.0.2"
     },
     "patchedDependencies": {
         "@protontech/crypto@2.2.0": "patches/@protontech%2Fcrypto@2.2.0.patch"
