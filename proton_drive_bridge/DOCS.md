@@ -58,7 +58,6 @@ A Home Assistant backup that includes this app never contains the Proton session
 The price is one extra step after a restore. A restored app starts without Proton sessions, and Home Assistant asks you to re-authenticate each Proton Drive backup agent under **Settings → Devices & services**. Sign in to Proton again and the agent continues with the same account, folder and backups.
 
 - **Sessions from before the restore stay signed in at Proton.** A restore replaces the app's storage without signing out, so those sessions remain valid until they expire. To end them sooner, revoke them under *Session management* in your Proton account settings ([Proton's instructions](https://proton.me/support/log-out-all-other-sessions)).
-- **Backups made with app version 0.1.1 or older still contain session files.** Delete those backups, or revoke the session as described above and sign in again.
 - **A backup still contains the API token**, as one of the app options. The token gives access to the bridge, not to Proton directly. Keep backup encryption turned on.
 
 ## Networking
@@ -74,7 +73,7 @@ The bridge is a plain container and can run next to a Home Assistant installatio
 - `BRIDGE_LOG_LEVEL` — `debug` | `info` | `warning` | `error`.
 - `BRIDGE_PERMANENTLY_DELETE` — `true` or `false`.
 
-The bridge creates its API token on the first start and keeps it in the file `api-token` in the data directory; `BRIDGE_API_TOKEN` is no longer used. Read the token with `docker exec <container> cat /data/api-token`, then add the **Proton Drive Backup** integration manually and point it at `http://<host>:8099` with that token. To replace the token, delete the file, restart the container and re-authenticate the backup agents with the new one.
+The bridge creates its API token on the first start and keeps it in the file `api-token` in the data directory. Read the token with `docker exec <container> cat /data/api-token`, then add the **Proton Drive Backup** integration manually and point it at `http://<host>:8099` with that token. To replace the token, delete the file, restart the container and re-authenticate the backup agents with the new one.
 
 If you back up the data directory yourself, leave out the files whose name starts with `proton-session`. They hold the Proton sessions.
 
