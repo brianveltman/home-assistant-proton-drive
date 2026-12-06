@@ -1,15 +1,10 @@
 import { readFile } from 'node:fs/promises';
 
-export const BRIDGE_VERSION = '0.1.2';
+/** Keep equal to `version` in package.json and in the app manifest (config.yaml); a test checks this. */
+export const BRIDGE_VERSION = '0.2.0';
 
-/**
- * Identifier used in the `x-pm-appversion` header. Proton requires third-party
- * clients to identify themselves honestly using the pattern
- * `external-drive-{name}@{semver}-{channel}`.
- *
- * See https://github.com/ProtonDriveApps/sdk#operational-requirements
- */
-export const PROTON_APP_VERSION = `external-drive-home_assistant_backup@${BRIDGE_VERSION}-alpha`;
+/** GitHub repository (`owner/name`) a build reports when its build arguments do not name one. */
+const DEFAULT_BUILD_REPOSITORY = 'brianveltman/home-assistant-proton-drive';
 
 /** Client ID used for the browser based login flow of third-party clients. */
 export const PROTON_AUTH_CLIENT_ID = 'external-drive';
@@ -31,6 +26,7 @@ export interface BridgeConfig {
     permanentlyDelete: boolean;
     protonBaseUrl: string;
     protonAccountUrl: string;
+    /** Value of the `x-pm-appversion` header; see `protonAppVersion`. */
     appVersion: string;
     /** Present when running as a Home Assistant add-on with `hassio_api: true`. */
     supervisorToken?: string;
@@ -82,10 +78,63 @@ export async function loadConfig(
         permanentlyDelete,
         protonBaseUrl,
         protonAccountUrl: stripProtocol(env.PROTON_ACCOUNT_URL || accountUrlFromBaseUrl(protonBaseUrl)),
-        appVersion: PROTON_APP_VERSION,
+        appVersion: protonAppVersion({
+            repository: env.BRIDGE_BUILD_REPOSITORY || DEFAULT_BUILD_REPOSITORY,
+            branch: env.BRIDGE_BUILD_BRANCH || undefined,
+            commit: env.BRIDGE_BUILD_COMMIT || undefined,
+        }),
         supervisorToken: env.SUPERVISOR_TOKEN || undefined,
         discoveryHost: env.BRIDGE_DISCOVERY_HOST || undefined,
     };
+}
+
+/** Where a build of the bridge comes from. The image gets it as build arguments (see the Dockerfile). */
+interface BuildInfo {
+    /** GitHub repository as `owner/name`. */
+    repository: string;
+    /** Branch the build was made from, when the build passes it. */
+    branch?: string;
+    /** Commit the build was made from, when the build passes it. */
+    commit?: string;
+}
+
+/**
+ * Value of the `x-pm-appversion` header. Proton requires third-party clients
+ * to identify their build honestly as
+ * `external-drive-{name}@{semver}-{channel}+{suffix}`, with a name of
+ * lowercase letters and underscores and, optionally, a short commit hash as
+ * the suffix. See https://github.com/ProtonDriveApps/sdk#operational-requirements
+ *
+ * The bridge sends `external-drive-{owner}_{repository}@{version}-{channel}+{commit}`.
+ * The channel is `stable` for a build of the main branch and `beta` for any
+ * other build, which includes a build that does not pass its branch. The
+ * commit is left out when the build does not pass it.
+ */
+function protonAppVersion(build: BuildInfo): string {
+    const parts = build.repository.split('/');
+    if (parts.length !== 2 || parts.includes('')) {
+        throw new ConfigError(`Invalid build repository "${build.repository}". Expected "owner/name".`);
+    }
+    const name = parts.map(appNamePart).join('_');
+    const channel = build.branch?.replace(/^refs\/heads\//, '') === 'main' ? 'stable' : 'beta';
+    const appVersion = `external-drive-${name}@${BRIDGE_VERSION}-${channel}`;
+    if (build.commit === undefined) {
+        return appVersion;
+    }
+    if (!/^[0-9a-f]{7,40}$/i.test(build.commit)) {
+        throw new ConfigError(`Invalid build commit "${build.commit}". Expected a git commit hash.`);
+    }
+    return `${appVersion}+${build.commit.slice(0, 7).toLowerCase()}`;
+}
+
+/**
+ * Proton asks for lowercase letters and underscores. GitHub names can also
+ * hold capitals, hyphens and dots, so the part is lowercased and every
+ * character other than a letter, digit or underscore becomes an underscore:
+ * `home-assistant-proton-drive` becomes `home_assistant_proton_drive`.
+ */
+function appNamePart(part: string): string {
+    return part.toLowerCase().replace(/[^a-z0-9_]/g, '_');
 }
 
 async function readOptions(path: string): Promise<AddonOptions> {
